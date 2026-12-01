@@ -3048,10 +3048,28 @@ fn arm_wake(ctx: &mut Ctx, channel_id: u64, member_id: &str) {
 /// exchange row: maintenance that appears in the conversation as somebody speaking is a defect in
 /// the product, not a detail of the mechanism (ADR-0016 §6).
 fn wake(ctx: &mut Ctx, args: &Value) -> anyhow::Result<Value> {
-    let Some(tag) = args.get("tag").and_then(Value::as_str) else {
-        eprintln!("[gravity-turn] a wake arrived with no tag: {args}");
+    // A wake carries a LIST of tags: aura's driver coalesces one burst into one
+    // `__on_timer` job (aura ADR-0016 §1), and a lone timer is a one-element list.
+    // Each element is handled on its own; a repeated name is two spent wakes, and
+    // the second one re-asks the store (`wants_compress`), which is what keeps a
+    // coalesced burst from compressing the same span twice.
+    let Some(tags) = args.get("tags").and_then(Value::as_array) else {
+        eprintln!("[gravity-turn] a wake arrived with no tags: {args}");
         return Ok(json!({ "woke": false }));
     };
+    let mut woke = false;
+    let mut branches = 0u64;
+    for tag in tags.iter().filter_map(Value::as_str) {
+        let out = wake_one(ctx, tag)?;
+        woke |= out["woke"].as_bool().unwrap_or(false);
+        branches += out["branches"].as_u64().unwrap_or(0);
+    }
+    Ok(json!({ "woke": woke, "branches": branches }))
+}
+
+/// One tag of a wake: re-read the field's projection and act if the store still
+/// says the work is owed.
+fn wake_one(ctx: &mut Ctx, tag: &str) -> anyhow::Result<Value> {
     let Some((intent, channel_id, member_id)) = parse_wake_tag(tag) else {
         eprintln!("[gravity-turn] wake tag `{tag}` is not one this guest writes");
         return Ok(json!({ "woke": false }));

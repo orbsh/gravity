@@ -1333,8 +1333,9 @@ async fn the_compression_branch_lands_the_served_summary() {
 /// booth armed itself. The wake asks, the store answers yes, and the summary lands through the same
 /// checkpoint door a turn uses — the difference is only who caused the read.
 ///
-/// The tag is written out LITERALLY here: it is the contract the delivery carries (`{tag}` and
-/// nothing else — the guest is told no instance key), so the test should see what the clock sees.
+/// The tag is written out LITERALLY here: it is the contract the delivery carries (`{"tags":
+/// [...]}` and nothing else — the guest is told no instance key), so the test should see what the
+/// clock sees. A lone timer is a one-element list (aura ADR-0016 §1).
 #[tokio::test]
 async fn a_wake_folds_a_span_that_no_turn_is_watching() {
     let endpoint = sse_server(vec!["compressed ", "span"]).await;
@@ -1360,7 +1361,7 @@ async fn a_wake_folds_a_span_that_no_turn_is_watching() {
             booth_type: TURN_TYPE.into(),
             key: InstanceKey::Named("s-door".into()),
         },
-        format!("compress:7:{TEST_MEMBER}"),
+        &[format!("compress:7:{TEST_MEMBER}")],
     )
     .await;
 
