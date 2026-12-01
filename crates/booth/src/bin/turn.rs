@@ -1011,7 +1011,7 @@ fn turn(
     // WHICH conversation: the one the caller pinned, else the line that belongs to the SPEAKER.
     let channel_id = match args.get("channel_id").and_then(Value::as_u64) {
         Some(channel_id) => channel_id,
-        None => channel_of(&store_url, &member_id)?,
+        None => channel_of(&store_url, &member_id, settings.memory_scope)?,
     };
     // WHO THIS IS, stated into the channel on every turn — after the channel, because a membership
     // is (member, channel) and the channel is what was just decided. Stating it every time is what
@@ -2816,13 +2816,16 @@ fn now_ms() -> u64 {
 /// somebody's own (`solo`, k10r ADR-0025), and the narrowing is done there because the store is
 /// the one that knows the rows.
 ///
-/// The app filter rides along: a deployment has its own lines and nobody else's.
+/// The app filter rides along: a deployment has its own lines and nobody else's. And the row it
+/// opens states the CORPUS the line's facts live in (`scope`) and what the line is about
+/// (`subject_kind`/`subject_id`: this person) — k10r ADR-0025, so that a read never has to be told
+/// which corpus to use and two readers of one channel cannot disagree about the head.
 ///
 /// `name` is what the venue said the person is called, used only when this call is the one that
 /// creates the member row — the row is born with it rather than blank. A member row that already
 /// exists keeps whatever name somebody set there: renaming is its own act, not a side effect of
 /// speaking again.
-fn channel_of(store_url: &str, member: &str) -> anyhow::Result<u64> {
+fn channel_of(store_url: &str, member: &str, memory_scope: u64) -> anyhow::Result<u64> {
     let listed = ureq::get(&format!(
         "{store_url}/members/{member}/channels?app={GRAVITY_APP_ID}&solo=1"
     ))
@@ -2846,6 +2849,12 @@ fn channel_of(store_url: &str, member: &str) -> anyhow::Result<u64> {
             // The line this engine opens is somebody's OWN: that is what makes it findable next
             // time without consulting an order.
             "solo": 1,
+            // The corpus its facts live in, and what the line is ABOUT. Both are the row's
+            // (k10r ADR-0025): a reader that later asks for the session gets this corpus, and a
+            // reader that asks for another is refused rather than served a different head.
+            "scope": memory_scope,
+            "subject_kind": "member",
+            "subject_id": member,
         }))
         .map(|_| ())
         .or_else(|e| match e {
