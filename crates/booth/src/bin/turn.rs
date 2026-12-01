@@ -240,6 +240,10 @@ fn read_recipe(ctx: &mut Ctx, id: u64) -> anyhow::Result<Recipe> {
     };
     let window = match row.get("context_window") {
         None | Some(Value::Null) => None,
+        // A cold `Str` field comes back as an empty string when nobody wrote it, so
+        // "the deployment declared none" and "nobody declared one" are the same
+        // value on the wire — both mean no budget sensing.
+        Some(Value::String(raw)) if raw.trim().is_empty() => None,
         Some(Value::String(raw)) => Some(raw.trim().parse::<u64>().with_context(|| {
             format!("turn: model {id} declares `context_window` = {raw}, which is not a number")
         })?),

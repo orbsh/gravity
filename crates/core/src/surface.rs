@@ -311,10 +311,12 @@ impl MemorySurface for InProcessSurface {
                 .iter()
                 .map(|(_, row)| row.content.len())
                 .sum::<usize>();
+        let now = crate::now_ms();
         let verdict = mem_core::compress::evaluate(
             &projection.view,
             assembled,
             None,
+            now,
             &mem_core::CompressionParams::default(),
         );
         if let Some(v) = &verdict {
@@ -328,7 +330,7 @@ impl MemorySurface for InProcessSurface {
             let head_ids: Vec<mem_core::channel::HeadKey> =
                 projection.head.iter().map(|fact| fact.key.wire()).collect();
             channels
-                .open_checkpoint(channel_id, v.checkpoint, &head_ids)
+                .open_checkpoint(channel_id, v.checkpoint, &head_ids, now)
                 .map_err(anyhow::Error::msg)?;
         }
         Ok(SessionProjection {
