@@ -14,13 +14,16 @@ use serde_json::Value;
 ///
 /// A task already `done` is left out: closing it again would only bump its
 /// clock, and the map exists to close work, not to restate it.
-pub fn bindings(tasks: &[Value]) -> std::collections::BTreeMap<u64, Vec<u64>> {
-    let mut out: std::collections::BTreeMap<u64, Vec<u64>> = std::collections::BTreeMap::new();
+pub fn bindings(tasks: &[Value]) -> std::collections::BTreeMap<u64, Vec<String>> {
+    let mut out: std::collections::BTreeMap<u64, Vec<String>> = std::collections::BTreeMap::new();
     for task in tasks {
         if task.get("state").and_then(Value::as_str) == Some("done") {
             continue;
         }
-        let Some(id) = task.get("node_id").and_then(Value::as_u64) else {
+        // The task's IDENTITY, not its node id: k10r's move door is addressed by the
+        // uuid a listing shows, and a row's node id is an internal address that the
+        // store does not accept as a name.
+        let Some(id) = task.get("task_id").and_then(Value::as_str) else {
             continue;
         };
         let bound = task
@@ -30,7 +33,7 @@ pub fn bindings(tasks: &[Value]) -> std::collections::BTreeMap<u64, Vec<u64>> {
             .flatten();
         for code in bound {
             if let Some(code) = code.as_u64() {
-                out.entry(code).or_default().push(id);
+                out.entry(code).or_default().push(id.to_string());
             }
         }
     }
@@ -46,20 +49,30 @@ mod tests {
     fn a_done_task_needs_no_closing() {
         // The map is what the call site closes with; a task already `done` must
         // not ride it, or every later run of that code bumps its clock.
-        let bound = json!({ "node_id": 12, "state": "doing", "name": "a",
+        let bound = json!({ "task_id": "0190aaaa-0000-7000-8000-000000000012", "state": "doing", "name": "a",
                             "finishes_on": [7] });
-        let closed = json!({ "node_id": 13, "state": "done", "name": "b",
+        let closed = json!({ "task_id": "0190aaaa-0000-7000-8000-000000000013", "state": "done", "name": "b",
                              "finishes_on": [7] });
         let map = super::bindings(&[bound, closed]);
-        assert_eq!(map.get(&7), Some(&vec![12]), "only the open one: {map:?}");
+        assert_eq!(
+            map.get(&7),
+            Some(&vec!["0190aaaa-0000-7000-8000-000000000012".to_string()]),
+            "only the open one: {map:?}"
+        );
     }
 
     #[test]
     fn one_code_row_may_finish_several_tasks() {
-        let first = json!({ "node_id": 12, "state": "open", "name": "a", "finishes_on": [7] });
-        let second = json!({ "node_id": 14, "state": "blocked", "name": "b", "finishes_on": [7] });
+        let first = json!({ "task_id": "0190aaaa-0000-7000-8000-000000000012", "state": "open", "name": "a", "finishes_on": [7] });
+        let second = json!({ "task_id": "0190aaaa-0000-7000-8000-000000000014", "state": "blocked", "name": "b", "finishes_on": [7] });
         let map = super::bindings(&[first, second]);
-        assert_eq!(map.get(&7), Some(&vec![12, 14]));
+        assert_eq!(
+            map.get(&7),
+            Some(&vec![
+                "0190aaaa-0000-7000-8000-000000000012".to_string(),
+                "0190aaaa-0000-7000-8000-000000000014".to_string()
+            ])
+        );
     }
 
 }

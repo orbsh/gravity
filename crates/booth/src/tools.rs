@@ -372,8 +372,9 @@ static SPECS: &[ToolSpec] = &[
                 "type": "object",
                 "properties": {
                     "task_id": {
-                        "type": "integer",
-                        "description": "The `node_id` a task was opened with or listed with."
+                        "type": "string",
+                        "description": "The task's id as `list_tasks` or the owed block shows it: a \
+                                       uuid (e.g. 0190aaaa-0000-7000-8000-000000000012)."
                     },
                     "state": {
                         "type": "string",
@@ -541,7 +542,7 @@ pub struct World<'a> {
     /// built once from the turn's task listing. The call site reads it to close
     /// work (ADR-0003 §3); an empty table means nothing is bound, which is the
     /// ordinary case.
-    pub ends_on: &'a std::collections::BTreeMap<u64, Vec<u64>>,
+    pub ends_on: &'a std::collections::BTreeMap<u64, Vec<String>>,
 }
 
 impl World<'_> {
@@ -630,7 +631,7 @@ pub fn call(
         "move_task" => {
             let task_id = args
                 .get("task_id")
-                .and_then(Value::as_u64)
+                .and_then(Value::as_str)
                 .ok_or("move_task: `task_id` is required")?;
             let mut body = json!({});
             if let Some(state) = args.get("state") {
@@ -1565,7 +1566,7 @@ fn close_bound(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or_default();
-    let mut closed: Vec<u64> = Vec::new();
+    let mut closed: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     for task_id in task_ids {
         let moved = doors.post(
@@ -1573,7 +1574,7 @@ fn close_bound(
             &json!({ "state": "done", "ts_ms": now }),
         );
         match moved {
-            Ok(_) => closed.push(*task_id),
+            Ok(_) => closed.push(task_id.clone()),
             Err(error) => errors.push(format!("task {task_id}: {error}")),
         }
     }
@@ -1850,7 +1851,7 @@ mod tests {
     }
 
     /// The ordinary case: nothing bound, so nothing closes.
-    static NOTHING_BOUND: std::collections::BTreeMap<u64, Vec<u64>> =
+    static NOTHING_BOUND: std::collections::BTreeMap<u64, Vec<String>> =
         std::collections::BTreeMap::new();
 
     /// A node that does not answer: the mount fails, every other door passes
@@ -1886,7 +1887,7 @@ mod tests {
     fn world_bound<'a>(
         mounts: &'a [(String, String)],
         session: &'a str,
-        ends_on: &'a std::collections::BTreeMap<u64, Vec<u64>>,
+        ends_on: &'a std::collections::BTreeMap<u64, Vec<String>>,
     ) -> World<'a> {
         World {
             store_url: "http://mem.test/",
@@ -3182,15 +3183,19 @@ mod tests {
     #[test]
     fn move_task_sends_only_the_move() {
         let mut doors = Recorder::default();
+        let task = "0190aaaa-0000-7000-8000-000000000009";
         call(
             &mut doors,
             "move_task",
-            &json!({ "task_id": 9, "state": "blocked" }),
+            &json!({ "task_id": task, "state": "blocked" }),
             &world(&[], "channel-7"),
             &mut Vec::new(),
         )
         .unwrap();
-        assert_eq!(doors.posts[0].0, "http://mem.test/tasks/37/9/move");
+        assert_eq!(
+            doors.posts[0].0,
+            format!("http://mem.test/tasks/37/{task}/move")
+        );
         assert_eq!(doors.posts[0].1, json!({ "state": "blocked" }));
     }
 
@@ -3200,7 +3205,7 @@ mod tests {
         let Err(error) = call(
             &mut doors,
             "move_task",
-            &json!({ "task_id": 9 }),
+            &json!({ "task_id": "0190aaaa-0000-7000-8000-000000000009" }),
             &world(&[], "channel-7"),
             &mut Vec::new(),
         ) else {

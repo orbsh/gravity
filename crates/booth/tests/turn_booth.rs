@@ -1962,7 +1962,10 @@ async fn a_task_opened_in_one_turn_is_the_next_turns_starting_point() {
     assert_eq!(tasks[0]["name"], TASK);
     assert_eq!(tasks[0]["next"], NEXT);
     assert_eq!(tasks[0]["state"], "open");
-    let id = tasks[0]["node_id"].as_u64().expect("a node id");
+    let id = tasks[0]["task_id"]
+        .as_str()
+        .expect("a task uuid")
+        .to_string();
 
     // Turn 2: nothing was said about the task here, so the only way the stub can see it is k10r's
     // list reaching the prompt.
