@@ -335,9 +335,10 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "aura-booth"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/aura?branch=main#6b836759b64c9de883b5eb9811723d5ba6e515ae"
 dependencies = [
  "anyhow",
- "induction-protocol",
+ "induction-protocol 0.1.0 (git+https://github.com/orbsh/induction?branch=main)",
  "serde",
  "serde_json",
  "tokio",
@@ -346,6 +347,7 @@ dependencies = [
 [[package]]
 name = "aura-config"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/aura?branch=main#6b836759b64c9de883b5eb9811723d5ba6e515ae"
 dependencies = [
  "knus",
  "miette",
@@ -355,6 +357,7 @@ dependencies = [
 [[package]]
 name = "aura-engine"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/aura?branch=main#6b836759b64c9de883b5eb9811723d5ba6e515ae"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -375,6 +378,7 @@ dependencies = [
 [[package]]
 name = "aura-realm"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/aura?branch=main#6b836759b64c9de883b5eb9811723d5ba6e515ae"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1194,6 +1198,7 @@ checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 [[package]]
 name = "effector-config"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/effector?branch=main#75e4266af772a9736c251d2072567a27b13e94a2"
 dependencies = [
  "serde",
 ]
@@ -1201,9 +1206,10 @@ dependencies = [
 [[package]]
 name = "effector-protocol"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/effector?branch=main#75e4266af772a9736c251d2072567a27b13e94a2"
 dependencies = [
  "anyhow",
- "induction-protocol",
+ "induction-protocol 0.1.0 (git+https://github.com/orbsh/induction?branch=main)",
  "serde",
  "serde_json",
 ]
@@ -1211,6 +1217,7 @@ dependencies = [
 [[package]]
 name = "effector-runtime"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/effector?branch=main#75e4266af772a9736c251d2072567a27b13e94a2"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -1219,8 +1226,8 @@ dependencies = [
  "futures-util",
  "hex",
  "im-rc",
- "induction-host",
- "induction-protocol",
+ "induction-host 0.1.0 (git+https://github.com/orbsh/induction?branch=main)",
+ "induction-protocol 0.1.0 (git+https://github.com/orbsh/induction?branch=main)",
  "libc",
  "okm-steel",
  "serde",
@@ -1281,7 +1288,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1703,8 +1710,8 @@ dependencies = [
  "gravity-config",
  "gravity-core",
  "induction-guest",
- "induction-host",
- "induction-protocol",
+ "induction-host 0.1.0",
+ "induction-protocol 0.1.0",
  "mem-core",
  "mem-server",
  "schematic",
@@ -2197,7 +2204,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ciborium",
- "induction-protocol",
+ "induction-protocol 0.1.0",
  "serde_json",
 ]
 
@@ -2205,7 +2212,18 @@ dependencies = [
 name = "induction-host"
 version = "0.1.0"
 dependencies = [
- "induction-protocol",
+ "induction-protocol 0.1.0",
+ "libc",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "induction-host"
+version = "0.1.0"
+source = "git+https://github.com/orbsh/induction?branch=main#cd923ebec266c5f62bc5e6b8825b9b5e1e42de1b"
+dependencies = [
+ "induction-protocol 0.1.0 (git+https://github.com/orbsh/induction?branch=main)",
  "libc",
  "serde_json",
  "tokio",
@@ -2214,6 +2232,17 @@ dependencies = [
 [[package]]
 name = "induction-protocol"
 version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ciborium",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "induction-protocol"
+version = "0.1.0"
+source = "git+https://github.com/orbsh/induction?branch=main#cd923ebec266c5f62bc5e6b8825b9b5e1e42de1b"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -3261,7 +3290,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3597,7 +3626,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3656,7 +3685,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3723,6 +3752,7 @@ dependencies = [
 [[package]]
 name = "schematic"
 version = "0.1.0"
+source = "git+https://github.com/orbsh/schematic?branch=main#33551dd6e2fa15436f9ec89196f2ac323ae9796b"
 dependencies = [
  "serde",
  "serde_json",
@@ -4178,7 +4208,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4817,7 +4847,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

@@ -13,9 +13,9 @@ path = "src/bin/turn.rs"
 # the fold lives in its own crate so nothing here re-implements "what is ready".
 # A path dependency while both repos are local; it becomes a git dependency the
 # day schematic is pushed (the rule for every ~/world library).
-schematic = { path = "../../../schematic/crates/schematic" }
-aura-booth = { path = "../../../aura/crates/booth" }
-aura-engine = { path = "../../../aura/crates/engine", default-features = false }
+schematic = { git = "https://github.com/orbsh/schematic", branch = "main" }
+aura-booth = { git = "https://github.com/orbsh/aura", branch = "main" }
+aura-engine = { git = "https://github.com/orbsh/aura", branch = "main", default-features = false }
 gravity-core = { path = "../core" }
 # The venue's mount table is one function shared with the CLI (gravity-config): two readers with
 # two shapes is the drift ADR-0001 §7 exists to end.
@@ -33,8 +33,8 @@ ureq = { version = "2", features = ["json"] }
 mem-core = { path = "../../../krystallizer/crates/mem-core" }
 mem-server = { path = "../../../krystallizer/crates/mem-server" }
 axum = "0.8"
-aura-engine = { path = "../../../aura/crates/engine", default-features = false }
-aura-realm = { path = "../../../aura/crates/realm" }
+aura-engine = { git = "https://github.com/orbsh/aura", branch = "main", default-features = false }
+aura-realm = { git = "https://github.com/orbsh/aura", branch = "main" }
 induction-host = { path = "../../../induction/crates/induction-host" }
 induction-protocol = { path = "../../../induction/crates/induction-protocol" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
