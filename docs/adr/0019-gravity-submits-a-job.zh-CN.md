@@ -1,0 +1,84 @@
+# 0019 — gravity 提交一个 job；图是一个摊位
+
+> **语言：** [English](0019-gravity-submits-a-job.md)（主） · [中文](0019-gravity-submits-a-job.zh-CN.md)
+
+**状态：** 提议（2026-12-02）。就"文档与它的运行时归谁"修正 ADR-0011（组合即一张图）。依赖 effector ADR-0005（job 信封）、effector ADR-0007 与 aura ADR-0055（`score` 载体以及它跑在上面的表）、score ADR-0001。
+**日期：** 2026-12-02
+
+## 背景
+
+ADR-0011 裁定技能的组合是一张图 —— 步骤、控制边、数据边、一份 run 文档 —— 语法归谁它没说。`schematic` 成了那个语法，gravity 成了它的运行时：`schematic::ready` / `advance`、`Kind::{Call, Send, Request, End}`、`Plan` 与 `Run`，由 gravity 自己的 `plan` / `ready` / `advance` 工具驱动（`crates/booth/src/tools.rs`）。
+
+此后有三件事变了。
+
+**信封携带的是调用，不是图**（effector `0a77ce3`）。`JobSource::Plan` 是被撤回的，不是推迟的：job 是一串有序的 `ToolCall`，顺序即依赖，信封刻意没有边表 —— *"想要图的人去调用一个跑图的摊位。"* 第二个理由是寿命不匹配：run 是长命的（有 journal、可续跑），而 job 的 realm 是一次性的、随 job 死。
+
+**摊位现在能跑图了。** score 有了它缺的出口（语言不实现的步骤由一张方法表回答），effector 有了载体（ADR-0007），aura 拥有交进载体的那张表（ADR-0055）。
+
+**aura 有了一道 job 的门。** `Dispatch::run` 造一个临时 realm，注册 job 的声明，按序跑 ops，销毁 realm，返回一个 `JobOutcome` —— 它说出那个 realm 是谁、以及它已经不在了（`crates/realm/src/dispatch.rs`）。
+
+## 裁决
+
+**裁决 —— gravity 不跑图。它组装一个 `Job`，交给 realm 的 dispatch 门（`ctx.dispatch`）；realm 在临时 realm 里跑它并返回结果。`schematic` 与 gravity 的 `plan` / `ready` / `advance` 退场。ADR-0011 的形状不变；挪走的是运行时 —— 挪出摊位。**
+
+### 1. 一次轮次就是一个 job
+
+一次技能调用被组装成一个 `Job`：幂等 `id`、提交方摊位（**由门填，不由调用者填**）、`scope`、允许触碰的 `resources`、可选的 `placement`，以及 `ops` —— 步骤，按序。
+
+- **顺序即依赖。** 没有边表要维护，所以那个"哪一步可以跑"的 fold 无事可算：清单本身就是答案。
+- **需要图的步骤去调用图。** 组合是一张图的技能，提交**一个** op —— 目标是 `score` 摊位，代码行就是那段程序 —— 而不是把 job 塑成图的样子。图自己的边留在图里，job 保持是一张清单。
+- **placement、scope、resources 顺带就有了。** 它们是信封字段；gravity 不再在计划里发明一套说法。
+
+### 2. `ctx.dispatch`，承载它的那个键
+
+桥上多一个键：`dispatch`。参数是一个 JSON 形状的 `Job`，回答是 `JobOutcome`（`job`、`booth`、`realm`、`placement`、`nodes`、`ops`、`destroyed`）。三条规则，全归门所有：
+
+- **门替调用者填 `booth`**，取自调用者自己的实例。摊位不能把别人的状态说成自己结果的去处。
+- **门在 realm 存在之前预检整个 job**：声明、op 目标、`needs`。job 的缺陷因此不花代价，也留不下半个 run。这就是 gravity 不再需要 `check_tools` 开关的原因 —— 门的预检是无条件的，而且更强（它检查的是 job，不只是文本里的名字）。
+- **job 的 realm 没有门。** 在 job 内部再 dispatch 会被拒：临时 realm 不能再造一个，这条拒绝正是嵌套不会失控的原因。
+
+### 3. 从 gravity 离开的东西
+
+| 今天 | 之后 |
+| --- | --- |
+| `schematic::Plan` / `Run`、`ready`、`advance` | 消失；job 的 op 清单与门的结果 |
+| `plan` / `ready` / `advance` 三个工具 | 消失；每轮一次 `dispatch` |
+| gravity 持久化的 `run` 文档 | job 的 `JobOutcome`，以及图跑过时那张图自己的 journal |
+| `Kind::Request` 在 `Run` 里挂着 | 暂时不变 —— 见 §4 |
+
+### 4. 缺口，明说
+
+job 是一次性的。`request` —— 一个可能几天后才回来的声明式请求 —— 在 job 里表达不出来，score 也还表达不出来，直到它的挂起点落地（`Answer::Pending`，score ADR-0001 §5），并且有一个能持住挂起 run 的 realm。
+
+所以本记录不搬 `request`。那些轮次继续走老路，两条路在共享的原语上不能分叉。等 `request` 搬的时候，它搬成"活得比 job 更久的 run"，而不是"会等的 job"。
+
+### 5. 迁移顺序
+
+1. aura 在桥上加上 `dispatch`（ADR-0056），并加一个测试：Rust 摊位与脚本摊位都能到达它。
+2. gravity 在开关后面为"只有调用"的轮次组装 job，与现有计划并行，两个都跑。比较就是测试：结果的 ops 与 fold 的步骤在顺序和值上一致。
+3. `send` 作为一个没有读者的 op 加入（信封早就说过，调用就是调用）。
+4. `schematic` 离开 `Cargo.toml`；`plan` / `ready` / `advance` 离开 `tools.rs`；`plan_hash` 从还带着它的地方消失。
+
+## 后果
+
+- **家里只有一个运行时。** 校验、重放、journal 归 realm 和 score；gravity 不再维护一个它没写的 fold。
+- **一次轮次作为 job 就可审计。** `JobOutcome` 已经记下 realm、它能碰到哪些节点、以及 realm 已经不在了 —— 比内存里的 fold 更强的记录。
+- **组合仍然是模型写的一段文本**，当它是一张图时，就是一段有固定词汇的程序，能被 score 自己的检查过一遍。变的是 gravity 不再解释它。
+- **job 活不过自己。** 任何必须等世界的东西都需要挂起 run 那套；写在这里，免得有人把这条读成"现在一切都是 job"。
+- **多一个依赖方向**：gravity 需要那道门，所以 aura 必须在线。这与 `ctx.invoke` 已有的方向相同。
+
+## 测试
+
+```
+cargo test -p aura-realm --test dispatch_door   # 在这个键上，从摊位到达门
+cargo test -p gravity-booth --test turns        # 只有调用的轮次组装成一个 job
+```
+
+第 2 步的比较才是真正的测试：对 fixture 里每一轮，结果的 ops 与 fold 的步骤在顺序和值上必须一致。
+
+## 相关记录
+
+- ADR-0011 —— 组合即一张图（形状；本记录修正其运行时归属）。
+- ADR-0001 / ADR-0002 —— mount 与 ToolRunner 面：名字在哪里变成执行器。
+- effector ADR-0005 —— job 信封；`0a77ce3` 撤回了 `JobSource::Plan`。
+- effector ADR-0007 —— `score` 载体；aura ADR-0055 —— 那张表，ADR-0056 —— 那道门；score ADR-0001 —— 语言。

@@ -1,0 +1,84 @@
+# 0019 — gravity submits a job; a graph is a booth
+
+> **Languages:** [English](0019-gravity-submits-a-job.md) (primary) · [中文](0019-gravity-submits-a-job.zh-CN.md)
+
+**Status:** Proposed (2026-12-02). Amends ADR-0011 (composition is a graph) on who owns the document and its runtime. Depends on effector ADR-0005 (the job envelope), effector ADR-0007 and aura ADR-0055 (`score` as a carrier and the table it runs on), and score ADR-0001.
+**Date:** 2026-12-02
+
+## Context
+
+ADR-0011 ruled that a skill's composition is a graph — steps, control edges, data edges, one run document — and left the syntax unowned. `schematic` became that syntax, and gravity became its runtime: `schematic::ready` / `advance`, `Kind::{Call, Send, Request, End}`, a `Plan` and a `Run` driven by gravity's own `plan` / `ready` / `advance` tools (`crates/booth/src/tools.rs`).
+
+Three things have changed since.
+
+**The envelope carries calls, not a graph** (effector `0a77ce3`). `JobSource::Plan` was withdrawn, not deferred: a job is an ordered list of `ToolCall`s, order is the dependency, and the envelope deliberately has no edge list — *"a caller that wants a graph calls a booth that runs one."* The second reason was a lifetime mismatch: a run is long-lived (journal, resumable), a job's realm is one-shot and dies with the job.
+
+**A booth can now run a graph.** score has the exit it was missing (a step the language does not implement, answered by a table of methods), effector has the carrier (ADR-0007), and aura owns the table the carrier is handed (ADR-0055).
+
+**aura has a door for a job.** `Dispatch::run` mints a temporary realm, registers the job's declarations, runs the ops in order, destroys the realm, and returns a `JobOutcome` that says which realm it was and that it is gone (`crates/realm/src/dispatch.rs`).
+
+## Decision
+
+**RULING — gravity does not run graphs. It assembles a `Job` and hands it to the realm's dispatch door (`ctx.dispatch`); the realm runs it in a temporary realm and returns the outcome. `schematic` and gravity's `plan` / `ready` / `advance` tools retire. ADR-0011's shape stands; what moved is the runtime, out of the booth.**
+
+### 1. A turn is a job
+
+A skill invocation is assembled as one `Job`: an idempotency `id`, the submitting booth (filled by the door, never by the caller), a `scope`, the `resources` it may touch, an optional `placement`, and `ops` — the steps, in order.
+
+- **Order is the dependency.** There is no edge list to maintain, so the fold that existed to say "which step is ready" has nothing left to compute: the list is the answer.
+- **A step that needs a graph calls the graph.** A skill whose composition is a graph submits one op — the `score` booth, whose code row is the program — rather than shaping the job like the graph. The graph's own edges stay inside the graph, and the job stays a list.
+- **Placement, scope and resources come for free.** They are envelope fields; gravity stops inventing a way to say them inside a plan.
+
+### 2. `ctx.dispatch`, the key that carries it
+
+The bridge gains one key: `dispatch`. Its argument is a `Job` as JSON; its answer is the `JobOutcome` (`job`, `booth`, `realm`, `placement`, `nodes`, `ops`, `destroyed`). Three rules, and the door owns all three:
+
+- **The door fills `booth`** from the caller's instance. A booth cannot name someone else's state as the place its results land.
+- **The door preflights the whole job** before a realm exists: declarations, op targets, `needs`. A job defect costs nothing and cannot leave half a run behind. This is why gravity no longer carries a `check_tools` switch — the door's preflight is unconditional, and it is stronger (it checks the *job*, not just the names in a text).
+- **A job's realm has no door.** Dispatching from inside a job is refused: a temporary realm cannot mint another one, and the refusal is what keeps nesting from becoming unbounded.
+
+### 3. What leaves gravity
+
+| today | after |
+| --- | --- |
+| `schematic::Plan` / `Run`, `ready`, `advance` | gone; the job's op list and the door's outcome |
+| `plan` / `ready` / `advance` tools | gone; one `dispatch` call per turn |
+| the `run` document persisted by gravity | the job's `JobOutcome` and, when a graph ran, that run's journal |
+| `Kind::Request` held pending in `Run` | unchanged for now — see §4 |
+
+### 4. The gap, stated plainly
+
+A job is one-shot. `request` — a declarative ask whose answer may arrive days later — is not expressible in it, and score cannot express it either until its suspend point lands (`Answer::Pending`, score ADR-0001 §5) together with a realm that can hold a suspended run.
+
+So this record does not move `request`. Those turns keep the old path until both halves exist, and the two paths must not diverge on the primitives they share. When `request` moves, it moves as a run that outlives its job — not as a job that waits.
+
+### 5. Migration order
+
+1. aura adds `dispatch` to the bridge (ADR-0056) and a test that a Rust booth and a script booth both reach it.
+2. gravity assembles a job for call-only turns behind a flag, alongside the existing plan, and runs both. The comparison is the test: the outcome's ops and the fold's steps agree in order and in values.
+3. `send` joins as an op with no reader (the envelope already says a call is a call).
+4. `schematic` leaves `Cargo.toml`; `plan` / `ready` / `advance` leave `tools.rs`; `plan_hash` disappears from anything that still carries it.
+
+## Consequences
+
+- **One runtime in the family.** Validation, replay and the journal are the realm's and score's; gravity stops maintaining a fold it did not write.
+- **A turn becomes auditable as a job.** `JobOutcome` already records the realm, the nodes it could reach, and that the realm is gone — a stronger record than an in-memory fold.
+- **A composition is still a text the model writes**, and when it is a graph it is a program with a fixed vocabulary, checkable by score's own pass. What changed is that gravity no longer interprets it.
+- **A job cannot outlive itself.** Anything that must wait for the world needs the pending-run story; that is named here so nobody reads this as "everything is a job now".
+- **One more dependency direction**: gravity needs the door, so aura must be up. That is the same direction `ctx.invoke` already has.
+
+## Tests
+
+```
+cargo test -p aura-realm --test dispatch_door   # the key reaches the door, from a booth
+cargo test -p gravity-booth --test turns        # a call-only turn assembles one job
+```
+
+Step 2's comparison is the real test: for every recorded turn in the fixtures, the outcome's ops and the fold's steps must agree, in order and in values.
+
+## Related records
+
+- ADR-0011 — composition is a graph (shape; amended here on ownership of the runtime).
+- ADR-0001 / ADR-0002 — mounts and the ToolRunner surface: where a name becomes an executor.
+- effector ADR-0005 — the job envelope; `0a77ce3` withdrew `JobSource::Plan`.
+- effector ADR-0007 — the `score` carrier; aura ADR-0055 — the table, and ADR-0056 — the door; score ADR-0001 — the language.
