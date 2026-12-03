@@ -2,7 +2,7 @@
 
 > **语言：** [English](0019-gravity-submits-a-job.md)（主） · [中文](0019-gravity-submits-a-job.zh-CN.md)
 
-**状态：** 提议（2026-12-02）。就"文档与它的运行时归谁"修正 ADR-0011（组合即一张图）。依赖 effector ADR-0005（job 信封）、effector ADR-0007 与 aura ADR-0055（`score` 载体以及它跑在上面的表）、score ADR-0001。
+**状态：** 已采纳（2026-12-02；分步落地，见 §6）。就"文档与它的运行时归谁"修正 ADR-0011（组合即一张图）。依赖 effector ADR-0005（job 信封）、effector ADR-0007 与 aura ADR-0055（`score` 载体以及它跑在上面的表）、score ADR-0001。
 **日期：** 2026-12-02
 
 ## 背景
@@ -62,6 +62,7 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 ### 6. 目前已落地
 
 - **第 2 步的单 op 情形**（2026-12-03）：`crates/booth/src/job.rs` 负责组装信封——ops 按序、`executor` = `mount/<session>`、`entry` = `execute`、操作脚本作为**参数**（`args.code`，ADR-0002）、`code` 引用留空，因为本体的代码是数据而不是地址（ADR-0027 是远端的规矩）。`run_one` 是那道缝：`GRAVITY_DISPATCH=1` 时每次调用——`run` 和计划的 step 一样——都以单 op job 的形式走门，工具的答案就是这个 op 的值；不设该变量时直接调 mount，与从前一致。
+- **接缝时发现 job 做不到的事**：一个 op 只用它自己的静态 `args` 被调用，op N 的值不会流进 op N+1（`crates/realm/src/dispatch.rs` —— 每步都是 `call(target, entry, op.call.args)`）。Job 按设计没有数据边，所以"带数据流的计划变成同一 job 里的 N 个 op"是**假的**：输入在组装时已知的步骤可以，后一步要读前一步输出的计划不行。那种轮次必须让图留在摊位里——score 载体——这是 §1 的裁决，不是可以糊过去的缺陷。
 - **尚未做**：多步轮次仍走 `start` / `advance` 与 `schematic`；`send` 仍是计划里的 `Kind`；`Cargo.toml` 里什么都没有离开。这道开关存在的意义，就是让两条路在真实部署上比一比，再把旧的删掉——那是第 4 步。
 
 ## 后果

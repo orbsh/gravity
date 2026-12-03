@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0019-gravity-submits-a-job.md) (primary) · [中文](0019-gravity-submits-a-job.zh-CN.md)
 
-**Status:** Proposed (2026-12-02). Amends ADR-0011 (composition is a graph) on who owns the document and its runtime. Depends on effector ADR-0005 (the job envelope), effector ADR-0007 and aura ADR-0055 (`score` as a carrier and the table it runs on), and score ADR-0001.
+**Status:** Accepted (2026-12-02; landing in steps — see §6). Amends ADR-0011 (composition is a graph) on who owns the document and its runtime. Depends on effector ADR-0005 (the job envelope), effector ADR-0007 and aura ADR-0055 (`score` as a carrier and the table it runs on), and score ADR-0001.
 **Date:** 2026-12-02
 
 ## Context
@@ -62,6 +62,7 @@ So this record does not move `request`. Those turns keep the old path until both
 ### 6. Landed so far
 
 - **Step 2, the one-op case** (2026-12-03): `crates/booth/src/job.rs` assembles the envelope — ops in order, `executor` = `mount/<session>`, `entry` = `execute`, the operation script as an ARGUMENT (`args.code`, ADR-0002), and an empty `code` reference because a local body's code is data rather than an address (ADR-0027 is the remote path's rule). `run_one` is the seam: with `GRAVITY_DISPATCH=1` every call — `run` and a plan's step alike — goes out as a one-op job at the door and the tool's answer is that op's value; without it the mount is called directly, exactly as before.
+- **What a job cannot do, found while wiring it**: an op is called with its own static `args`, and nothing carries op N's value into op N+1 (`crates/realm/src/dispatch.rs` — each step is `call(target, entry, op.call.args)`). A Job has no data edges by design, so "a plan with data flow becomes N ops in one job" is FALSE: the steps whose inputs are known at assembly time fit, and a plan whose later steps read earlier outputs does not. Those turns need the graph to stay inside a booth — the score carrier — which is the ruling of §1, not a defect to paper over.
 - **Not yet**: multi-step turns still go through `start` / `advance` and `schematic`; `send` is still a plan `Kind`; nothing has left `Cargo.toml`. The flag exists so the two paths can be compared on a live deployment before the old one is deleted, which is what step 4 does.
 
 ## Consequences
