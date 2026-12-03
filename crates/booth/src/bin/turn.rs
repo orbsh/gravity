@@ -1253,6 +1253,7 @@ fn turn(
                 session: &session,
                 channel: Some(turn.channel_id),
                 ends_on: &ends_on,
+                dispatch: dispatch_flag(),
             };
             // The waiting requests of a run that stopped on a person, captured
             // inside the call (where the answer is in hand) and emitted after the
@@ -2447,6 +2448,7 @@ fn answer(ctx: &mut Ctx, envelope: &Value) -> anyhow::Result<Value> {
         session: &member,
         channel: None,
         ends_on: &ends_on,
+        dispatch: dispatch_flag(),
     };
     let value = {
         let mut doors = VenueDoors { ctx };
@@ -2712,6 +2714,23 @@ impl Doors for VenueDoors<'_, '_> {
             .invoke(type_name, key, "execute", args)
             .map_err(|e| format!("mount `{type_name}`: {e}"))
     }
+
+    fn dispatch(&mut self, job: Value) -> Result<Value, String> {
+        // The realm's door (aura ADR-0056): it mints a realm of its own, runs
+        // the ops in order, destroys it, and answers what each op said.
+        self.ctx
+            .dispatch(job)
+            .map_err(|e| format!("dispatch: {e}"))
+    }
+}
+
+/// ADR-0019 §5 step 2's flag: assemble a one-op job per call and let the realm
+/// run it, instead of calling the mount in this process. Off unless the
+/// deployment says `GRAVITY_DISPATCH=1` — the two paths must be seen to agree
+/// before the old one leaves, and a deployment that has not looked yet keeps
+/// the door it knows.
+fn dispatch_flag() -> bool {
+    std::env::var("GRAVITY_DISPATCH").is_ok_and(|v| v == "1")
 }
 
 /// THE CONVERSATION IS THE PERSON'S, and this engine opens it.

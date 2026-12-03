@@ -59,6 +59,11 @@ So this record does not move `request`. Those turns keep the old path until both
 3. `send` joins as an op with no reader (the envelope already says a call is a call).
 4. `schematic` leaves `Cargo.toml`; `plan` / `ready` / `advance` leave `tools.rs`; `plan_hash` disappears from anything that still carries it.
 
+### 6. Landed so far
+
+- **Step 2, the one-op case** (2026-12-03): `crates/booth/src/job.rs` assembles the envelope — ops in order, `executor` = `mount/<session>`, `entry` = `execute`, the operation script as an ARGUMENT (`args.code`, ADR-0002), and an empty `code` reference because a local body's code is data rather than an address (ADR-0027 is the remote path's rule). `run_one` is the seam: with `GRAVITY_DISPATCH=1` every call — `run` and a plan's step alike — goes out as a one-op job at the door and the tool's answer is that op's value; without it the mount is called directly, exactly as before.
+- **Not yet**: multi-step turns still go through `start` / `advance` and `schematic`; `send` is still a plan `Kind`; nothing has left `Cargo.toml`. The flag exists so the two paths can be compared on a live deployment before the old one is deleted, which is what step 4 does.
+
 ## Consequences
 
 - **One runtime in the family.** Validation, replay and the journal are the realm's and score's; gravity stops maintaining a fold it did not write.

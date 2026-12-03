@@ -511,6 +511,11 @@ pub trait Doors {
     /// `ctx.invoke(type_name, key, "execute", args)` — `execute` is the entry
     /// CONVENTION every runner serves (ADR-0001 §1), never a lookup.
     fn mount(&mut self, type_name: &str, key: &str, args: Value) -> Result<Value, String>;
+    /// `ctx.dispatch(job)` — hand the realm a job and read the `JobOutcome`
+    /// (aura ADR-0056). A whole turn travels this way once the migration's flag
+    /// is on (gravity ADR-0019 §5): the realm owns the realm, the order and the
+    /// destroy, and what comes back says what each op answered.
+    fn dispatch(&mut self, job: Value) -> Result<Value, String>;
 }
 
 /// The deployment facts a call reads. All of them come from the turn args and
@@ -543,6 +548,11 @@ pub struct World<'a> {
     /// work (ADR-0003 §3); an empty table means nothing is bound, which is the
     /// ordinary case.
     pub ends_on: &'a std::collections::BTreeMap<u64, Vec<String>>,
+    /// Run each call as a one-op JOB through `ctx.dispatch` instead of calling
+    /// the mount directly (ADR-0019 §5 step 2: assemble, run, compare). Off
+    /// until a deployment says otherwise, because the two paths must agree
+    /// before the old one leaves.
+    pub dispatch: bool,
 }
 
 impl World<'_> {
@@ -1365,8 +1375,7 @@ fn advance_run(
         // `advance` to make that happen. Both go in ONE write: the answer and its
         // consequences are one revision of the log, so a reader never sees an answer
         // that has not been acted on.
-        let trace;
-        trace = drive(doors, world, store_url, &plan, &mut run, walked)?;
+        let trace = drive(doors, world, store_url, &plan, &mut run, walked)?;
         let body = json!({ "doc": schematic::run_to_json(&run), "rev": rev });
         match doors.put(&url, &body) {
             Ok(_) => {
@@ -1425,6 +1434,13 @@ fn schedule_plan(text: &str, door: &str) -> Result<schematic::Plan, String> {
 /// for a skill's step, `run` for a row no skill names — and two doors that
 /// disagree about what "ready to run" means is how a script runs with arguments
 /// nobody checked, or a language no node serves.
+/// The row's language. `prepare` already refused a row without one, so an empty
+/// answer here cannot reach a job — it is the same field, read twice rather than
+/// threaded through a signature every other caller would have to change.
+fn language_of(code: &Value) -> &str {
+    code.get("language").and_then(Value::as_str).unwrap_or_default()
+}
+
 fn prepare(
     world: &World<'_>,
     code: &Value,
@@ -1503,11 +1519,31 @@ fn run_one(
     // attempt is counted before the node is asked to run anything, and the
     // success is the second record — so `calls > ok` is what a reader looks for.
     touch(doors, store_url, "code", scope, code_id, "attempt");
-    let value = doors.mount(
-        &mount,
-        world.session,
-        json!({ "code": source, "args": arguments }),
-    );
+    // Two doors, one answer. `run_one` is the caller-side seam where the job
+    // envelope replaces the direct mount call (ADR-0019 §5 step 2), so the flag
+    // lives here and nowhere else: every tool that runs code — `run`, a plan's
+    // step — takes the same road.
+    let value = if world.dispatch {
+        let job = crate::job::one_turn(
+            &format!("gravity-{who}-{code_id}-{}", walked.len()),
+            world.session,
+            &[crate::job::Step {
+                mount: &mount,
+                language: language_of(&code),
+                source: &source,
+                args: arguments,
+            }],
+        );
+        doors
+            .dispatch(job)
+            .and_then(|outcome| crate::job::op_value(&outcome, 0))
+    } else {
+        doors.mount(
+            &mount,
+            world.session,
+            json!({ "code": source, "args": arguments }),
+        )
+    };
     if value.is_ok() {
         touch(doors, store_url, "code", scope, code_id, "success");
     }
@@ -1792,6 +1828,12 @@ mod tests {
         mounts: Vec<(String, String, Value)>,
         answers: Vec<(String, Value)>,
         mount_error: Option<String>,
+        /// Jobs handed to the door (ADR-0019 §5 step 2) and how it answered —
+        /// default: a one-op outcome saying the step ran, the same value the
+        /// direct mount door answers.
+        dispatches: Vec<Value>,
+        dispatch_error: Option<String>,
+        dispatch_answer: Option<Value>,
         /// How many writes to refuse before one lands — the race a run's
         /// conditional write is built to survive.
         put_conflicts: usize,
@@ -1812,6 +1854,11 @@ mod tests {
 
         fn refusing_the_run(mut self, reason: &str) -> Self {
             self.mount_error = Some(reason.to_string());
+            self
+        }
+
+        fn refusing_the_door(mut self, reason: &str) -> Self {
+            self.dispatch_error = Some(reason.to_string());
             self
         }
     }
@@ -1848,6 +1895,16 @@ mod tests {
                 None => Ok(json!({ "ran": true })),
             }
         }
+
+        fn dispatch(&mut self, job: Value) -> Result<Value, String> {
+            self.dispatches.push(job);
+            if let Some(reason) = &self.dispatch_error {
+                return Err(reason.clone());
+            }
+            Ok(self.dispatch_answer.clone().unwrap_or_else(|| {
+                json!({ "ops": [{ "op": 0, "result": { "result": "done", "value": { "ran": true } } }] })
+            }))
+        }
     }
 
     /// The ordinary case: nothing bound, so nothing closes.
@@ -1871,6 +1928,9 @@ mod tests {
         fn mount(&mut self, _type_name: &str, _key: &str, _args: Value) -> Result<Value, String> {
             Err("the node did not answer".into())
         }
+        fn dispatch(&mut self, job: Value) -> Result<Value, String> {
+            self.0.dispatch(job)
+        }
     }
 
     fn world<'a>(mounts: &'a [(String, String)], session: &'a str) -> World<'a> {
@@ -1881,6 +1941,7 @@ mod tests {
             session,
             channel: Some(7),
             ends_on: &NOTHING_BOUND,
+            dispatch: false,
         }
     }
 
@@ -1896,6 +1957,7 @@ mod tests {
             session,
             channel: Some(7),
             ends_on,
+            dispatch: false,
         }
     }
 
@@ -2735,6 +2797,7 @@ mod tests {
             session: "s-1",
             channel: Some(7),
             ends_on: &Default::default(),
+            dispatch: false,
         };
         let Err(error) = call(
             &mut doors,
@@ -3048,6 +3111,74 @@ mod tests {
         assert_eq!(key, "channel-7");
         assert_eq!(args["code"], "print(sum(args['n']))");
         assert_eq!(args["args"]["n"], json!([1, 2, 3]));
+    }
+
+    /// ADR-0019 §5 step 2: with the flag on, the same call goes out as a
+    /// one-op JOB at the realm's door, and the answer read back is the op's
+    /// value — the mount door is not used at all.
+    #[test]
+    fn a_run_with_the_flag_on_is_a_one_op_job_at_the_door() {
+        let mut doors = Recorder::default().answering(
+            "/code/37/4",
+            json!({
+                "language": "python",
+                "parameters": "{}",
+                "source": "print(sum(args['n']))",
+            }),
+        );
+        let mounts = python_mount();
+        let mut world = world(&mounts, "channel-7");
+        world.dispatch = true;
+
+        let value = call(
+            &mut doors,
+            "run",
+            &json!({ "code_id": 4, "arguments": { "n": [1, 2, 3] } }),
+            &world,
+            &mut Vec::new(),
+        )
+        .expect("the door answered");
+
+        assert!(
+            doors.mounts.is_empty(),
+            "the direct mount door was not used: {:?}",
+            doors.mounts
+        );
+        let job = doors.dispatches.first().expect("one job went out");
+        assert_eq!(job["ops"][0]["call"]["executor"], "runner_py/channel-7");
+        assert_eq!(job["ops"][0]["call"]["entry"], "execute");
+        assert_eq!(job["ops"][0]["call"]["args"]["code"], "print(sum(args['n']))");
+        assert_eq!(job["ops"][0]["call"]["args"]["args"]["n"], json!([1, 2, 3]));
+        assert_eq!(
+            value,
+            json!({ "ran": true }),
+            "the tool's answer is the op's value, returned exactly as a mount's answer is: {value}"
+        );
+    }
+
+    /// A door that refuses must not be mistaken for a step that did nothing: the
+    /// tool fails and says so, the same way a failing mount does.
+    #[test]
+    fn a_door_that_refuses_fails_the_run_in_its_own_words() {
+        let mut doors = Recorder::default()
+            .answering(
+                "/code/37/4",
+                json!({ "language": "python", "parameters": "{}", "source": "print(1)" }),
+            )
+            .refusing_the_door("op 0 names booth type `runner_py`, which the job does not declare");
+        let mounts = python_mount();
+        let mut world = world(&mounts, "channel-7");
+        world.dispatch = true;
+
+        let why = call(
+            &mut doors,
+            "run",
+            &json!({ "code_id": 4 }),
+            &world,
+            &mut Vec::new(),
+        )
+        .expect_err("the door refused");
+        assert!(why.contains("does not declare"), "{why}");
     }
 
     #[test]

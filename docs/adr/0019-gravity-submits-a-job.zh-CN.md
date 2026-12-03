@@ -59,6 +59,11 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 3. `send` 作为一个没有读者的 op 加入（信封早就说过，调用就是调用）。
 4. `schematic` 离开 `Cargo.toml`；`plan` / `ready` / `advance` 离开 `tools.rs`；`plan_hash` 从还带着它的地方消失。
 
+### 6. 目前已落地
+
+- **第 2 步的单 op 情形**（2026-12-03）：`crates/booth/src/job.rs` 负责组装信封——ops 按序、`executor` = `mount/<session>`、`entry` = `execute`、操作脚本作为**参数**（`args.code`，ADR-0002）、`code` 引用留空，因为本体的代码是数据而不是地址（ADR-0027 是远端的规矩）。`run_one` 是那道缝：`GRAVITY_DISPATCH=1` 时每次调用——`run` 和计划的 step 一样——都以单 op job 的形式走门，工具的答案就是这个 op 的值；不设该变量时直接调 mount，与从前一致。
+- **尚未做**：多步轮次仍走 `start` / `advance` 与 `schematic`；`send` 仍是计划里的 `Kind`；`Cargo.toml` 里什么都没有离开。这道开关存在的意义，就是让两条路在真实部署上比一比，再把旧的删掉——那是第 4 步。
+
 ## 后果
 
 - **家里只有一个运行时。** 校验、重放、journal 归 realm 和 score；gravity 不再维护一个它没写的 fold。
