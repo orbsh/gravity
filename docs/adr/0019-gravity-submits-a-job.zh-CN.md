@@ -56,13 +56,14 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 
 1. aura 在桥上加上 `dispatch`（ADR-0056），并加一个测试：Rust 摊位与脚本摊位都能到达它。
 2. gravity 在开关后面为"只有调用"的轮次组装 job，与现有计划并行，两个都跑。比较就是测试：结果的 ops 与 fold 的步骤在顺序和值上一致。
-3. `send` 作为一个没有读者的 op 加入（信封早就说过，调用就是调用）。
+3. `send` **不是**一个 op：gravity 自己就是摊位，发消息是它以自己的身份做的动作（`ctx` 上的 emit），不进 job。job 里的 op 仍然只有工具调用。
 4. `schematic` 离开 `Cargo.toml`；`plan` / `ready` / `advance` 离开 `tools.rs`；`plan_hash` 从还带着它的地方消失。
 
 ### 6. 目前已落地
 
 - **第 2 步的单 op 情形**（2026-12-03）：`crates/booth/src/job.rs` 负责组装信封——ops 按序、`executor` = `mount/<session>`、`entry` = `execute`、操作脚本作为**参数**（`args.code`，ADR-0002）、`code` 引用留空，因为本体的代码是数据而不是地址（ADR-0027 是远端的规矩）。`run_one` 是那道缝：`GRAVITY_DISPATCH=1` 时每次调用——`run` 和计划的 step 一样——都以单 op job 的形式走门，工具的答案就是这个 op 的值；不设该变量时直接调 mount，与从前一致。
 - **接缝时发现 job 做不到的事**：一个 op 只用它自己的静态 `args` 被调用，op N 的值不会流进 op N+1（`crates/realm/src/dispatch.rs` —— 每步都是 `call(target, entry, op.call.args)`）。Job 按设计没有数据边，所以"带数据流的计划变成同一 job 里的 N 个 op"是**假的**：输入在组装时已知的步骤可以，后一步要读前一步输出的计划不行。那种轮次必须让图留在摊位里——score 载体——这是 §1 的裁决，不是可以糊过去的缺陷。
+- **第 3 步的裁决**（2026-12-04）：`send` 不成为 op。gravity 是一个摊位，桥上有 `dispatch`，因此"装 job、提交 job"和"发一条消息"都是它自己的动作：前者走 `ctx.dispatch`，后者走 `ctx` 的 emit。信封不需要新增"非工具调用"的 op 类型，`schematic::Kind::Send` 随之失去存在的理由——把身份交给一个约定名的内置摊位会答错"谁在发"。
 - **尚未做**：多步轮次仍走 `start` / `advance` 与 `schematic`；`send` 仍是计划里的 `Kind`；`Cargo.toml` 里什么都没有离开。这道开关存在的意义，就是让两条路在真实部署上比一比，再把旧的删掉——那是第 4 步。
 
 ## 后果

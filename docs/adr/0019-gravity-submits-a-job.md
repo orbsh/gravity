@@ -56,13 +56,14 @@ So this record does not move `request`. Those turns keep the old path until both
 
 1. aura adds `dispatch` to the bridge (ADR-0056) and a test that a Rust booth and a script booth both reach it.
 2. gravity assembles a job for call-only turns behind a flag, alongside the existing plan, and runs both. The comparison is the test: the outcome's ops and the fold's steps agree in order and in values.
-3. `send` joins as an op with no reader (the envelope already says a call is a call).
+3. `send` does **not** join as an op: gravity is itself a booth, and speaking is what it does in its own person (the emit on its `ctx`), so it never enters the job. The job's ops stay tool calls.
 4. `schematic` leaves `Cargo.toml`; `plan` / `ready` / `advance` leave `tools.rs`; `plan_hash` disappears from anything that still carries it.
 
 ### 6. Landed so far
 
 - **Step 2, the one-op case** (2026-12-03): `crates/booth/src/job.rs` assembles the envelope — ops in order, `executor` = `mount/<session>`, `entry` = `execute`, the operation script as an ARGUMENT (`args.code`, ADR-0002), and an empty `code` reference because a local body's code is data rather than an address (ADR-0027 is the remote path's rule). `run_one` is the seam: with `GRAVITY_DISPATCH=1` every call — `run` and a plan's step alike — goes out as a one-op job at the door and the tool's answer is that op's value; without it the mount is called directly, exactly as before.
 - **What a job cannot do, found while wiring it**: an op is called with its own static `args`, and nothing carries op N's value into op N+1 (`crates/realm/src/dispatch.rs` — each step is `call(target, entry, op.call.args)`). A Job has no data edges by design, so "a plan with data flow becomes N ops in one job" is FALSE: the steps whose inputs are known at assembly time fit, and a plan whose later steps read earlier outputs does not. Those turns need the graph to stay inside a booth — the score carrier — which is the ruling of §1, not a defect to paper over.
+- **Step 3's ruling** (2026-12-04): `send` is not an op. gravity is a booth with `dispatch` on its bridge, so both "assemble and submit a job" and "say a thing" are its own acts — the first through `ctx.dispatch`, the second through the emit on its `ctx`. The envelope needs no non-tool-call op, and `schematic::Kind::Send` loses its reason to exist: handing the identity to a booth with a reserved name would answer "who is speaking" wrong.
 - **Not yet**: multi-step turns still go through `start` / `advance` and `schematic`; `send` is still a plan `Kind`; nothing has left `Cargo.toml`. The flag exists so the two paths can be compared on a live deployment before the old one is deleted, which is what step 4 does.
 
 ## Consequences
