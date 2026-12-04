@@ -65,6 +65,7 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 - **接缝时发现 job 做不到的事**：一个 op 只用它自己的静态 `args` 被调用，op N 的值不会流进 op N+1（`crates/realm/src/dispatch.rs` —— 每步都是 `call(target, entry, op.call.args)`）。Job 按设计没有数据边，所以"带数据流的计划变成同一 job 里的 N 个 op"是**假的**：输入在组装时已知的步骤可以，后一步要读前一步输出的计划不行。那种轮次必须让图留在摊位里——score 载体——这是 §1 的裁决，不是可以糊过去的缺陷。
 - **第 3 步的裁决**（2026-12-04）：`send` 不成为 op。gravity 是一个摊位，桥上有 `dispatch`，因此"装 job、提交 job"和"发一条消息"都是它自己的动作：前者走 `ctx.dispatch`，后者走 `ctx` 的 emit。信封不需要新增"非工具调用"的 op 类型，`schematic::Kind::Send` 随之失去存在的理由——把身份交给一个约定名的内置摊位会答错"谁在发"。
 - **第 2 步的多 op 情形**（2026-12-04）：`drive` 在跑任何东西之前先把这一轮所有就绪的调用收齐，把整轮作为一个 job 送出去——每个调用一个 op，按计划里的顺序。这恰好合法，因为 §6 那条限制说的是 op 之间的数据：一轮组装的时候 fold 已经把每个激活的输入解析好了，所以一轮没有数据边要携带，下一轮再由上一轮答出的值组装。trace 不变——相同的条目、相同的失败——因为 `dispatch_round` 按 op 逐个报告，而 `run_one` 是按调用逐个报告。
+- **第 1 步，两条传输都已闭合**（2026-12-04）：这个键一开始就能到 induction 的摊位体（`Arm::Dispatch`），但 effector 自己的 host-op 表里没有它——所以体跑在常驻 steel/python 或拨进来的节点上的摊位，根本不能 dispatch。`HostOp::Dispatch` 补上了这一面（`effector a527926`），信封作为**数据**搬运，提交者 `booth` 在门看到它之前就由被路由到的实例覆写（`aura b993bbb`）。门按设计阻塞，所以 resolver 让它在阻塞线程上跑。由 `aura/crates/engine/tests/remote_effector.rs::a_remote_booth_dispatches_a_job_through_the_door` 锁住。gravity 自己走的是 induction 那条，所以 gravity 里什么都没改。
 - **尚未做**：多步轮次仍走 `start` / `advance` 与 `schematic`；`send` 仍是计划里的 `Kind`；`Cargo.toml` 里什么都没有离开。这道开关存在的意义，就是让两条路在真实部署上比一比，再把旧的删掉——那是第 4 步。
 
 ## 后果
