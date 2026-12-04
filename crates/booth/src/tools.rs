@@ -996,6 +996,92 @@ fn next_run_id() -> u64 {
 /// handful; the bound exists so a defect spins in the caller's hands, not here.
 const MAX_ROUNDS: usize = 32;
 
+/// One round's ready calls as ONE job (ADR-0019 §5 step 2).
+///
+/// The fold has already resolved every activation's inputs, so a round is an op
+/// list: order is the plan's own and no op waits on another — which is why a job
+/// can carry the round even though it cannot carry data between its ops.
+///
+/// Answers the same `(value, answer)` pair `run_one` does, per call and in the
+/// order given, including the failure each call would have reported: the trace
+/// reads the same whichever road ran it.
+/// What one call answered: its value, and what the run's log records for it.
+type CallAnswer = Result<(Value, Value), String>;
+
+/// A round's calls by the activation that asked for them.
+type RoundAnswers = std::collections::BTreeMap<(String, u32, u32), CallAnswer>;
+
+fn dispatch_round(
+    doors: &mut impl Doors,
+    world: &World<'_>,
+    store_url: &str,
+    calls: &[(u64, Value)],
+    who: &str,
+    walked: &mut Vec<Walked>,
+) -> Result<Vec<CallAnswer>, String> {
+    struct Part {
+        code_id: u64,
+        description: String,
+        mount: String,
+        language: String,
+        source: String,
+        arguments: Value,
+    }
+    let scope = world.scope(who)?;
+    let mut parts: Vec<Part> = Vec::with_capacity(calls.len());
+    for (code_id, arguments) in calls {
+        let code = doors.get(&format!("{store_url}/code/{scope}/{code_id}"))?;
+        let (mount, source) = prepare(world, &code, arguments, who, *code_id)?;
+        // Counted before anything runs, exactly as the one-call road counts it
+        // (k10r ADR-0018): `calls > ok` is what a reader looks for.
+        touch(doors, store_url, "code", scope, *code_id, "attempt");
+        parts.push(Part {
+            code_id: *code_id,
+            description: code
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            language: language_of(&code).to_string(),
+            mount,
+            source,
+            arguments: arguments.clone(),
+        });
+    }
+    let steps: Vec<crate::job::Step<'_>> = parts
+        .iter()
+        .map(|part| crate::job::Step {
+            mount: &part.mount,
+            language: &part.language,
+            source: &part.source,
+            args: &part.arguments,
+        })
+        .collect();
+    let job = crate::job::one_turn(
+        &format!("gravity-{who}-round-{}", walked.len()),
+        world.session,
+        &steps,
+    );
+    let outcome = doors.dispatch(job)?;
+
+    let mut results = Vec::with_capacity(parts.len());
+    for (index, part) in parts.into_iter().enumerate() {
+        let value = crate::job::op_value(&outcome, index);
+        if value.is_ok() {
+            touch(doors, store_url, "code", scope, part.code_id, "success");
+        }
+        results.push(value.map(|value| {
+            walked.push(Walked {
+                code_id: part.code_id,
+                description: part.description,
+            });
+            let answer = close_bound(doors, world, store_url, scope, part.code_id, value.clone());
+            (value, answer)
+        }));
+    }
+    Ok(results)
+}
+
 /// Drive one run: execute every activation the ENGINE can execute, until there
 /// are none left.
 fn drive(
@@ -1009,6 +1095,31 @@ fn drive(
     let mut trace: Vec<Value> = Vec::new();
     for _round in 0..MAX_ROUNDS {
         let readiness = schematic::ready(plan, run);
+        // Gather the round's calls before running any: the door takes a whole
+        // round as one job, and the fold has already resolved every input, so
+        // there is nothing left to wait for between them.
+        let mut calls: Vec<(u64, Value)> = Vec::new();
+        let mut keys: Vec<(String, u32, u32)> = Vec::new();
+        if world.dispatch {
+            for activation in &readiness.ready {
+                let Some(step) = plan.step(&activation.step) else {
+                    continue;
+                };
+                if let schematic::Kind::Call { code: Some(code_id), .. } = &step.kind {
+                    calls.push((*code_id, serde_json::to_value(&activation.inputs).unwrap_or(Value::Null)));
+                    keys.push((activation.step.clone(), activation.pass, activation.attempt));
+                }
+            }
+        }
+        let answered = if calls.is_empty() {
+            Vec::new()
+        } else {
+            dispatch_round(doors, world, store_url, &calls, "start", walked)?
+        };
+        let mut ran = RoundAnswers::new();
+        for (key, answer) in keys.into_iter().zip(answered) {
+            ran.insert(key, answer);
+        }
         let mut progress = false;
         for activation in readiness.ready {
             let Some(step) = plan.step(&activation.step) else {
@@ -1020,7 +1131,14 @@ fn drive(
                 // values, not the plan's paths).
                 schematic::Kind::Call { code: Some(code_id), .. } => {
                     let inputs = json!(activation.inputs);
-                    match run_one(doors, world, store_url, *code_id, &inputs, "start", walked) {
+                    // The round already ran this call when the door is the road;
+                    // otherwise it runs here, on its mount, as before.
+                    let key = (activation.step.clone(), activation.pass, activation.attempt);
+                    let attempt = match ran.remove(&key) {
+                        Some(attempt) => attempt,
+                        None => run_one(doors, world, store_url, *code_id, &inputs, "start", walked),
+                    };
+                    match attempt {
                         Ok((value, answer)) => {
                             trace.push(json!({ "step": activation.step, "pass": activation.pass,
                                                "attempt": activation.attempt, "output": answer }));
@@ -1945,22 +2063,6 @@ mod tests {
         }
     }
 
-    fn world_bound<'a>(
-        mounts: &'a [(String, String)],
-        session: &'a str,
-        ends_on: &'a std::collections::BTreeMap<u64, Vec<String>>,
-    ) -> World<'a> {
-        World {
-            store_url: "http://mem.test/",
-            memory_scope: Some(37),
-            mounts,
-            session,
-            channel: Some(7),
-            ends_on,
-            dispatch: false,
-        }
-    }
-
     fn python_mount() -> Vec<(String, String)> {
         vec![("python".to_string(), "runner_py".to_string())]
     }
@@ -2012,6 +2114,105 @@ mod tests {
       ]
     }"#;
 
+
+    /// A round's calls leave as ONE job (ADR-0019 §5 step 2): the fold resolved
+    /// both inputs already, so the two entry steps of a plan are two ops in the
+    /// same envelope, in the plan's order — not two door round-trips.
+    const TWO_CALLS: &str = r#"{
+      "schema_version": 1,
+      "steps": [
+        { "id": "a", "kind": "call", "code": 7, "inputs": { "who": "me" },
+          "out_edges": [{ "to": "end" }] },
+        { "id": "b", "kind": "call", "code": 8, "inputs": { "who": "you" },
+          "out_edges": [{ "to": "end" }] },
+        { "id": "end", "kind": "end", "inputs": {} }
+      ]
+    }"#;
+
+    #[test]
+    fn a_round_goes_out_as_one_job_with_one_op_per_step() {
+        let mounts = python_mount();
+        let mut doors = Recorder::default()
+            .answering("/skills/37/9", json!({ "steps": TWO_CALLS }))
+            .answering(
+                "/code/37/7",
+                json!({ "language": "python", "source": "a()", "description": "first" }),
+            )
+            .answering(
+                "/code/37/8",
+                json!({ "language": "python", "source": "b()", "description": "second" }),
+            );
+        doors.dispatch_answer = Some(json!({
+            "ops": [
+                { "op": 0, "result": { "result": "done", "value": { "v": 1 } } },
+                { "op": 1, "result": { "result": "done", "value": { "v": 2 } } }
+            ]
+        }));
+        let mut world = world(&mounts, "s-2");
+        world.dispatch = true;
+
+        let value = call(
+            &mut doors,
+            "start",
+            &json!({ "skill_id": 9 }),
+            &world,
+            &mut Vec::new(),
+        )
+        .expect("the door answered");
+
+        assert_eq!(doors.dispatches.len(), 1, "one round, one job: {:?}", doors.dispatches);
+        let ops = doors.dispatches[0]["ops"].as_array().expect("ops");
+        assert_eq!(ops.len(), 2, "one op per ready step: {}", doors.dispatches[0]);
+        assert_eq!(ops[0]["call"]["args"]["code"], "a()");
+        assert_eq!(ops[1]["call"]["args"]["code"], "b()");
+        assert_eq!(ops[0]["call"]["args"]["args"], json!({ "who": "me" }));
+        assert_eq!(ops[1]["call"]["args"]["args"], json!({ "who": "you" }));
+        assert!(doors.mounts.is_empty(), "no direct mount call: {:?}", doors.mounts);
+
+        // Both steps are in the run's log, each with the answer its own op gave.
+        // (The `end` step appears once per edge into it — the plan's own
+        // semantics, not this route's — so the assert is on the calls.)
+        let ran: Vec<&Value> = value["ran"]
+            .as_array()
+            .expect("a trace")
+            .iter()
+            .filter(|entry| entry["step"] == "a" || entry["step"] == "b")
+            .collect();
+        assert_eq!(ran.len(), 2, "two calls ran: {value}");
+        assert_eq!(ran[0]["step"], "a");
+        assert_eq!(ran[0]["output"]["v"], 1);
+        assert_eq!(ran[1]["step"], "b");
+        assert_eq!(ran[1]["output"]["v"], 2);
+    }
+
+    /// A mount that refuses is a failed ATTEMPT in the log, not an aborted
+    /// drive: the run still exists, and the plan's own fallback edge is what
+    /// gets to decide what happens next.
+    #[test]
+    fn a_mount_that_refuses_is_a_failed_attempt_in_the_log() {
+        let mounts = python_mount();
+        let mut doors = Recorder::default()
+            .answering("/skills/37/9", json!({ "steps": PLAN }))
+            .answering("/code/37/7", json!({ "language": "python", "source": "fetch()" }))
+            .refusing_the_run("the node did not answer");
+        let value = call(
+            &mut doors,
+            "start",
+            &json!({ "skill_id": 9 }),
+            &world(&mounts, "s-3"),
+            &mut Vec::new(),
+        )
+        .expect("the door answered");
+
+        let ran = value["ran"].as_array().expect("a trace");
+        assert_eq!(ran[0]["step"], "fetch");
+        assert_eq!(ran[0]["failed"], true, "{value}");
+        assert!(
+            ran[0]["reason"].as_str().unwrap().contains("did not answer"),
+            "the node's own words travel: {value}"
+        );
+    }
+
     /// `start` writes ONE snapshot and answers the ready set: the plan's entry
     /// step may run, the exit may not.
     #[test]
@@ -2055,10 +2256,12 @@ mod tests {
             .first()
             .expect("the snapshot was written rather than posted");
         assert!(url.contains("/runs/37/"), "{url}");
-        assert_eq!(body["doc"].as_str().unwrap().contains("\"plan_hash\""), true);
-        assert_eq!(
-            body["doc"].as_str().unwrap().contains(&value["plan_hash"].as_str().unwrap().to_string()),
-            true,
+        assert!(body["doc"].as_str().unwrap().contains("\"plan_hash\""));
+        assert!(
+            body["doc"]
+                .as_str()
+                .unwrap()
+                .contains(value["plan_hash"].as_str().unwrap()),
             "the run records the plan it started from"
         );
         let doc = body["doc"].as_str().unwrap();

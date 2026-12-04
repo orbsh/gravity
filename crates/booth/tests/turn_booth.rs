@@ -2794,7 +2794,7 @@ async fn a_context_speaks_in_its_own_line_not_in_the_operators() {
     .unwrap();
     for _ in 0..200 {
         tokio::time::sleep(Duration::from_millis(25)).await;
-        if !seen.all("ui:turn.delta").is_empty() && seen.all("ui:turn.end").len() > 0 {
+        if !seen.all("ui:turn.delta").is_empty() && !seen.all("ui:turn.end").is_empty() {
             break;
         }
     }

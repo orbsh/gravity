@@ -1175,7 +1175,7 @@ fn turn(
     emit(
         ctx,
         OPENED_EVENT,
-        to(user.as_deref(), device),
+        to(user, device),
         Some(&turn.id),
         json!({ "turn": turn.id }),
     )?;
@@ -1186,7 +1186,7 @@ fn turn(
         let ask = text_field(turn.args, "user_message");
         let frames = frames_open(&turn.id, ask.as_deref());
         if !frames.is_empty() {
-            emit(ctx, UI_EVENT, to(user.as_deref(), device), Some(&turn.id), json!(frames))?;
+            emit(ctx, UI_EVENT, to(user, device), Some(&turn.id), json!(frames))?;
         }
     }
     // The rows of the calls that SUCCEEDED, in order: the keep set's middle.
@@ -1329,7 +1329,7 @@ fn turn(
                 emit(
                     ctx,
                     RUN_PAGE_EVENT,
-                    to(user.as_deref(), device.as_deref()),
+                    to(user, device),
                     Some(&turn.id),
                     json!(page),
                 )?;
@@ -1340,7 +1340,7 @@ fn turn(
                     emit(
                         ctx,
                         RUN_PAGE_EVENT,
-                        to(user.as_deref(), device.as_deref()),
+                        to(user, device),
                         Some(&turn.id),
                         json!(forms),
                     )?;
@@ -1419,7 +1419,7 @@ fn turn(
         .to_string();
 
     // 5. The answer, one emit per chunk, with a live side branch advanced between pulls.
-    let streamed = stream_answer(ctx, &out, device, user.as_deref(), &pump, delta, &turn, &mut tails);
+    let streamed = stream_answer(ctx, &out, device, user, &pump, delta, &turn, &mut tails);
     // The bit is this ACTIVATION's and it is spent either way — finished, stopped, or failed.
     // Clearing here is what keeps a stop from ending the next turn of the same instance.
     ctx.stop_clear()?;
@@ -1497,7 +1497,7 @@ fn turn(
         emit(
             ctx,
             UI_EVENT,
-            to(user.as_deref(), device),
+            to(user, device),
             Some(&turn.id),
             json!([{ "action": "set", "slot": SCENE_SLOT, "data": { "nodes": nodes, "links": links } }]),
         )?;
@@ -1723,6 +1723,10 @@ impl Pump {
 
 /// One pull round of the answer stream: emit the chunk, advance a live side branch, pull
 /// the next envelope. Returns the assembled reply at the provider's `done`.
+// The call's own facts (bridge, out, the two addresses, the pump, the delta, the
+// turn it belongs to, and the tails to stamp) — a struct would be a bag with a
+// name, and this signature is read once, at the one call site.
+#[allow(clippy::too_many_arguments)]
 fn stream_answer(
     ctx: &mut Ctx,
     out: &Out<'_>,
@@ -1744,13 +1748,13 @@ fn stream_answer(
                 emit(
                     ctx,
                     UI_EVENT,
-                    to(user.as_deref(), device),
+                    to(user, device),
                     Some(&turn.id),
                     json!(frames_chunk(&turn.id, first, &delta)),
                 )?;
             }
             Out::Data(event) => {
-                emit(ctx, event, to(user.as_deref(), device), Some(&turn.id), json!({ "delta": delta }))?
+                emit(ctx, event, to(user, device), Some(&turn.id), json!({ "delta": delta }))?
             }
         }
         first = false;
