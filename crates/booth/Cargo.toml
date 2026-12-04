@@ -20,7 +20,7 @@ gravity-core = { path = "../core" }
 # The venue's mount table is one function shared with the CLI (gravity-config): two readers with
 # two shapes is the drift ADR-0001 §7 exists to end.
 gravity-config = { path = "../config" }
-induction-guest = { path = "../../../induction/crates/induction-guest" }
+induction-guest = { git = "https://github.com/orbsh/induction", branch = "main" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,13 +30,13 @@ ureq = { version = "2", features = ["json"] }
 [dev-dependencies]
 tempfile.workspace = true
 ureq = { version = "2", features = ["json"] }
-mem-core = { path = "../../../krystallizer/crates/mem-core" }
-mem-server = { path = "../../../krystallizer/crates/mem-server" }
+mem-core = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
+mem-server = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
 axum = "0.8"
 aura-engine = { git = "https://github.com/orbsh/aura", branch = "main", default-features = false }
 aura-realm = { git = "https://github.com/orbsh/aura", branch = "main" }
-induction-host = { path = "../../../induction/crates/induction-host" }
-induction-protocol = { path = "../../../induction/crates/induction-protocol" }
+induction-host = { git = "https://github.com/orbsh/induction", branch = "main" }
+induction-protocol = { git = "https://github.com/orbsh/induction", branch = "main" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 futures = "0.3"
 
