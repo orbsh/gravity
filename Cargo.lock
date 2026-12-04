@@ -2580,7 +2580,7 @@ dependencies = [
 [[package]]
 name = "mem-core"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/krystallizer?branch=main#289b28015cb8352fbf66f83560a3ca5dc45596d9"
+source = "git+https://github.com/orbsh/krystallizer?branch=main#d80c5022a053724ff90fe6756c8e0052da1955fb"
 dependencies = [
  "arrow",
  "bytes",
@@ -2605,7 +2605,7 @@ dependencies = [
 [[package]]
 name = "mem-server"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/krystallizer?branch=main#289b28015cb8352fbf66f83560a3ca5dc45596d9"
+source = "git+https://github.com/orbsh/krystallizer?branch=main#d80c5022a053724ff90fe6756c8e0052da1955fb"
 dependencies = [
  "axum",
  "fjall",
