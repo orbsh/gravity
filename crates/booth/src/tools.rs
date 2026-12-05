@@ -1641,17 +1641,30 @@ fn run_one(
     // envelope replaces the direct mount call (ADR-0019 §5 step 2), so the flag
     // lives here and nowhere else: every tool that runs code — `run`, a plan's
     // step — takes the same road.
+    // THE RETURN TRIP OF A WAIT (ADR-0019 §6 step 4a): the same step, carrying the
+    // journal a parked call handed out and the answers that came back. The program
+    // travels again because nothing of the run survived its realm; the mount is the
+    // one the deployment declares for this language, as always.
+    let resumed = arguments.get("resume");
     let value = if world.dispatch {
-        let job = crate::job::one_turn(
-            &format!("gravity-{who}-{code_id}-{}", walked.len()),
-            world.session,
-            &[crate::job::Step {
-                mount: &mount,
-                language: language_of(&code),
-                source: &source,
-                args: arguments,
-            }],
-        );
+        let id = format!("gravity-{who}-{code_id}-{}", walked.len());
+        let step = crate::job::Step {
+            mount: &mount,
+            language: language_of(&code),
+            source: &source,
+            args: arguments,
+        };
+        let job = match resumed {
+            Some(resume) => {
+                let journal = resume
+                    .get("journal")
+                    .and_then(Value::as_str)
+                    .ok_or("resume: `journal` is required — it is what the parked call answered with")?;
+                let answers = resume.get("answers").cloned().unwrap_or_else(|| json!({}));
+                crate::job::resume_step(&id, world.session, &step, journal, &answers)
+            }
+            None => crate::job::one_turn(&id, world.session, &[step]),
+        };
         doors
             .dispatch(job)
             .and_then(|outcome| crate::job::op_value(&outcome, 0))
