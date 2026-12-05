@@ -68,6 +68,35 @@ So this record does not move `request`. Those turns keep the old path until both
 - **Step 1, closed on both transports** (2026-12-04): the key reached a booth body over induction from the start (`Arm::Dispatch`), and the effector's own host-op table did not carry it — so a body whose carrier is a resident steel/python or a dialled-in node could not dispatch at all. `HostOp::Dispatch` closes that (`effector a527926`), with the envelope carried as DATA and the submitting `booth` overwritten from the routed instance before the door sees it (`aura b993bbb`). The door blocks by design, so the resolver runs it on a blocking thread. Locked by `aura/crates/engine/tests/remote_effector.rs::a_remote_booth_dispatches_a_job_through_the_door`. gravity's own path is the induction one, which is why nothing in gravity changed.
 - **Not yet**: multi-step turns still go through `start` / `advance` and `schematic`; `send` is still a plan `Kind`; nothing has left `Cargo.toml`. The flag exists so the two paths can be compared on a live deployment before the old one is deleted, which is what step 4 does.
 
+## Landed — the wait, up to the answer (2026-12-04)
+
+`request` was held back because neither half existed. Both do now, and the shape below is the
+one this record's "a run that outlives its job" rule takes in practice:
+
+- **score** records a `Park` with a token it minted and stops (`Answer::Pending`, score ADR-0016).
+- **the carrier** cannot hold that run — it keeps nothing between calls — so it hands the whole
+  run out as a journal and takes it back with answers (effector ADR-0007):
+
+      {"parked": {"tokens": [1], "journal": "<base64>"}}
+      {"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+
+- **the venue** destroys the job's realm as always and reports the journals as
+  `JobOutcome::parked` (aura ADR-0051): nothing of the run stays behind, and no realm is kept
+  alive for a wait.
+- **this booth** stops the turn where the call stopped. The row it leaves carries the parked
+  value, the `tool_call_id`, and the round's `tool_calls` verbatim — a turn's rows ARE its state
+  (ADR-0024), so that row is the whole resume state. The turn's return value names the wait
+  (`{tool_call_id, parked}`) and the log stays OPEN: a waiting turn is not a finished one.
+- **the return trip** is the same step with the run in its arguments: `run_one` sees `resume`
+  and dispatches `job::resume_step` (same mount, same language, same script — the program is an
+  input of the resume, because nothing of it survived).
+
+Still missing, and it is one edit: the page's `answer` entry takes a payload carrying
+`journal` + `answers`, dispatches that resume, appends the answer as the parked call's `tool`
+result, and re-enters the turn loop with `messages` rebuilt from the open row — continuing the
+SAME turn rather than starting a new one with a message the person never said.
+
+
 ## Consequences
 
 - **One runtime in the family.** Validation, replay and the journal are the realm's and score's; gravity stops maintaining a fold it did not write.

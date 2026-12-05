@@ -68,6 +68,23 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 - **第 1 步，两条传输都已闭合**（2026-12-04）：这个键一开始就能到 induction 的摊位体（`Arm::Dispatch`），但 effector 自己的 host-op 表里没有它——所以体跑在常驻 steel/python 或拨进来的节点上的摊位，根本不能 dispatch。`HostOp::Dispatch` 补上了这一面（`effector a527926`），信封作为**数据**搬运，提交者 `booth` 在门看到它之前就由被路由到的实例覆写（`aura b993bbb`）。门按设计阻塞，所以 resolver 让它在阻塞线程上跑。由 `aura/crates/engine/tests/remote_effector.rs::a_remote_booth_dispatches_a_job_through_the_door` 锁住。gravity 自己走的是 induction 那条，所以 gravity 里什么都没改。
 - **尚未做**：多步轮次仍走 `start` / `advance` 与 `schematic`；`send` 仍是计划里的 `Kind`；`Cargo.toml` 里什么都没有离开。这道开关存在的意义，就是让两条路在真实部署上比一比，再把旧的删掉——那是第 4 步。
 
+## 已落地 —— 等待，直到答案（2026-12-04）
+
+`request` 当初被按住，是因为两半都不存在。现在都存在了，而且下面的形状就是本记录「一个比 job 活得久的 run」在实践里长成的样子：
+
+- **score** 记下一条带它自己铸的 token 的 `Park` 并停下（`Answer::Pending`，score ADR-0016）。
+- **载体**留不住这个 run —— 它两次调用之间不保留任何东西 —— 所以把整次 run 作为日志交出去、带着答案收回来（effector ADR-0007）：
+
+      {"parked": {"tokens": [1], "journal": "<base64>"}}
+      {"resume": {"journal": "<base64>", "answers": {"1": 42}}}
+
+- **场地**照旧销毁这个 job 的 realm，把日志作为 `JobOutcome::parked` 报出来（aura ADR-0051）：run 没有任何东西留下，也没有 realm 为了等待而活着。
+- **本摊位**在调用停下的地方停下 turn。留下的那一行带着挂起的值、`tool_call_id`、以及那一轮 `tool_calls` 的原样 —— 一个 turn 的行就是它的状态（ADR-0024），所以那一行就是全部续跑状态。turn 的返回值点名这次等待（`{tool_call_id, parked}`），日志保持 OPEN：等人的 turn 不是跑完的 turn。
+- **回程**就是同一步带上那个 run：`run_one` 看见 `resume` 就派 `job::resume_step`（同一挂载点、同一语言、同一脚本 —— 程序是续跑的输入，因为它没有任何东西活下来）。
+
+还差的是一处编辑：页面的 `answer` 入口接受带 `journal` + `answers` 的载荷，派那次续跑，把答案作为挂起那次调用的 `tool` 结果，再从开着的行重建 `messages`、重进 turn 的循环 —— 续**同一个** turn，而不是拿一句人没说过的话另起一个。
+
+
 ## 后果
 
 - **家里只有一个运行时。** 校验、重放、journal 归 realm 和 score；gravity 不再维护一个它没写的 fold。
