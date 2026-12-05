@@ -1264,7 +1264,7 @@ fn turn(
         // A step that stopped to wait ends the turn where it fired: the run is not
         // coming back to this room (aura ADR-0051 destroys the realm), so the only
         // way it continues is the journal the call answered with.
-        let mut waiting: Option<Value> = None;
+        let mut waiting: Option<(String, Value)> = None;
         for call in parsed {
             let world = gravity_booth::tools::World {
                 store_url: &turn.store_url,
@@ -1318,7 +1318,7 @@ fn turn(
                         // `{"parked": {"tokens": […], "journal": "…"}}` — the carrier's
                         // own words for a run it could not finish (effector ADR-0007).
                         if let Some(park) = value.get("parked") {
-                            waiting = Some(park.clone());
+                            waiting = Some((call.id.clone(), park.clone()));
                         }
                         // One record per call that SUCCEEDED. The same call twice
                         // (a model that re-asks rather than moving on) keeps only
@@ -1386,13 +1386,24 @@ fn turn(
         // the journal, because that is the one thing that has to outlive the run's realm, and
         // the turn stays OPEN — a waiting turn is not a finished one (nothing here closes the
         // log, the same way a failed turn leaves its rows open).
-        if let Some(park) = waiting.take() {
-            let note = json!({ "waiting": park }).to_string();
+        if let Some((tool_call_id, park)) = waiting.take() {
+            // The row is the whole resume state, because a turn's rows ARE its state
+            // (ADR-0024) and nothing here may live in a process that ends with the call:
+            // the run the call stopped on, the call it belongs to, and the round's
+            // `tool_calls` verbatim — an `assistant` message the resumed turn will carry
+            // again. What is NOT here is the round's other results: a park ends the round,
+            // and the model never saw them.
+            let note = json!({
+                "waiting": park,
+                "tool_call_id": tool_call_id,
+                "calls": calls,
+            })
+            .to_string();
             log.row(Role::System, Kind::ToolCall, &note)?;
             return Ok(Turned {
                 reply: String::new(),
                 cancelled: false,
-                waiting: Some(park),
+                waiting: Some(json!({ "tool_call_id": tool_call_id, "parked": park })),
             });
         }
         // THE BUDGET GATE. The stream that just ended said what the request cost, so the shape of
