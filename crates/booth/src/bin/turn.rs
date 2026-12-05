@@ -1397,6 +1397,10 @@ fn turn(
                 "waiting": park,
                 "tool_call_id": tool_call_id,
                 "calls": calls,
+                // The turn this row belongs to: an answer has to REOPEN this turn
+                // rather than start one (the person said nothing new — the reply is
+                // owed by the same turn that stopped).
+                "turn": turn.id,
             })
             .to_string();
             log.row(Role::System, Kind::ToolCall, &note)?;
