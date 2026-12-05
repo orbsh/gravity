@@ -839,6 +839,10 @@ struct Turned {
     /// The turn stopped on the cancel marker (ADR-0008). The caller is told why on the same wire
     /// it was drawing on.
     cancelled: bool,
+    /// The turn stopped because a step in it is waiting for a person: the carrier hands the
+    /// whole run out as a journal (effector ADR-0007, aura ADR-0051 §parked), and this value is
+    /// what the caller needs to bring the run back. `None` is a turn that ended on its own.
+    waiting: Option<Value>,
 }
 
 /// How a streamed answer ended.
@@ -885,9 +889,20 @@ fn run(ctx: &mut Ctx, envelope: &Value) -> anyhow::Result<Value> {
                 if turned.cancelled {
                     data["reason"] = json!("cancelled");
                 }
+                // A turn that stopped on a person says so, and says which run: the page needs
+                // the tokens to draw the form, and the caller needs nothing else — the journal
+                // is in the turn's own return value.
+                if let Some(waiting) = &turned.waiting {
+                    data["reason"] = json!("waiting");
+                    data["waiting"] = waiting.clone();
+                }
                 emit(ctx, DONE_EVENT, to(user.as_deref(), device.as_deref()), id.as_deref(), data)?;
             }
-            Ok(json!({ "done": true, "value": { "reply": turned.reply } }))
+            let mut value = json!({ "reply": turned.reply });
+            if let Some(waiting) = &turned.waiting {
+                value["waiting"] = waiting.clone();
+            }
+            Ok(json!({ "done": true, "value": value }))
         }
         Err(error) => {
             if said {
@@ -1200,6 +1215,7 @@ fn turn(
         return Ok(Turned {
             reply: String::new(),
             cancelled: true,
+            waiting: None,
         });
     };
     let mut first = opened;
@@ -1245,6 +1261,10 @@ fn turn(
         // The call round itself, once: the wire shape of "the assistant asked
         // for these N tools", which the results below answer one by one.
         messages.push(json!({ "role": "assistant", "tool_calls": calls }));
+        // A step that stopped to wait ends the turn where it fired: the run is not
+        // coming back to this room (aura ADR-0051 destroys the realm), so the only
+        // way it continues is the journal the call answered with.
+        let mut waiting: Option<Value> = None;
         for call in parsed {
             let world = gravity_booth::tools::World {
                 store_url: &turn.store_url,
@@ -1295,6 +1315,11 @@ fn turn(
                         // (run, step, pass, attempt) an answer comes back with.
                         awaiting = awaiting_of(&value, &call.function.arguments);
                         page = page_updates(&value, &call.function.arguments);
+                        // `{"parked": {"tokens": […], "journal": "…"}}` — the carrier's
+                        // own words for a run it could not finish (effector ADR-0007).
+                        if let Some(park) = value.get("parked") {
+                            waiting = Some(park.clone());
+                        }
                         // One record per call that SUCCEEDED. The same call twice
                         // (a model that re-asks rather than moving on) keeps only
                         // the last answer: what the store owes the next turn is
@@ -1357,6 +1382,19 @@ fn turn(
                 "content": content,
             }));
         }
+        // A PARK ENDS THE TURN. Not the model's turn only: the whole call. The row carries
+        // the journal, because that is the one thing that has to outlive the run's realm, and
+        // the turn stays OPEN — a waiting turn is not a finished one (nothing here closes the
+        // log, the same way a failed turn leaves its rows open).
+        if let Some(park) = waiting.take() {
+            let note = json!({ "waiting": park }).to_string();
+            log.row(Role::System, Kind::ToolCall, &note)?;
+            return Ok(Turned {
+                reply: String::new(),
+                cancelled: false,
+                waiting: Some(park),
+            });
+        }
         // THE BUDGET GATE. The stream that just ended said what the request cost, so the shape of
         // the NEXT one is decided here — after the results landed (they are what the next
         // inference reasons over) and before anything is sent.
@@ -1397,6 +1435,7 @@ fn turn(
             return Ok(Turned {
                 reply: String::new(),
                 cancelled: true,
+                waiting: None,
             });
         };
         first = reopened;
@@ -1433,6 +1472,7 @@ fn turn(
             return Ok(Turned {
                 reply: String::new(),
                 cancelled: true,
+                waiting: None,
             });
         }
         Err(error) => {
@@ -1505,6 +1545,7 @@ fn turn(
     Ok(Turned {
         reply,
         cancelled: false,
+        waiting: None,
     })
 }
 
