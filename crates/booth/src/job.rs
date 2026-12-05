@@ -36,25 +36,48 @@ pub fn one_turn(id: &str, session: &str, steps: &[Step<'_>]) -> Value {
     let ops: Vec<Value> = steps
         .iter()
         .enumerate()
-        .map(|(index, step)| {
-            json!({
-                "call": {
-                    // The op's identity in the outcome: position plus a stable
-                    // label, because an `Op` carries no name of its own.
-                    "call_id": format!("step-{index}"),
-                    // `type/key`: the mount's type, and the session as the key.
-                    "executor": format!("{}/{}", step.mount, session),
-                    "entry": "execute",
-                    "language": step.language,
-                    "args": { "code": step.source, "args": step.args },
-                    // Local execution: the program travels as an argument to a
-                    // runner that is already registered (see the module note).
-                    "code": { "url": "", "sha256": "" }
-                }
-            })
-        })
+        .map(|(index, step)| op(index, session, step, step.args))
         .collect();
     json!({ "id": id, "ops": ops })
+}
+
+/// The return trip of a wait: the same step, the same mount, the same script — with
+/// the journal a parked call handed out and the answers that came back, instead of
+/// the arguments the step started with.
+///
+/// The script has to travel again because nothing of the run survived its realm
+/// (aura ADR-0051 destroys it): the carrier replays the journal into a fresh carrier
+/// and drives on, so the program is an input of the resume, not a leftover. The
+/// answers are keyed by the tokens the parked value named.
+pub fn resume_step(
+    id: &str,
+    session: &str,
+    step: &Step<'_>,
+    journal: &str,
+    answers: &Value,
+) -> Value {
+    let args = json!({ "resume": { "journal": journal, "answers": answers } });
+    json!({ "id": id, "ops": [op(0, session, step, &args)] })
+}
+
+/// One op's envelope: the mount, the entry by convention, and the script as an
+/// argument (`args.code`), with whatever this op receives in `args.args`.
+fn op(index: usize, session: &str, step: &Step<'_>, args: &Value) -> Value {
+    json!({
+        "call": {
+            // The op's identity in the outcome: position plus a stable label,
+            // because an `Op` carries no name of its own.
+            "call_id": format!("step-{index}"),
+            // `type/key`: the mount's type, and the session as the key.
+            "executor": format!("{}/{}", step.mount, session),
+            "entry": "execute",
+            "language": step.language,
+            "args": { "code": step.source, "args": args },
+            // Local execution: the program travels as an argument to a runner
+            // that is already registered (see the module note).
+            "code": { "url": "", "sha256": "" }
+        }
+    })
 }
 
 /// What an op's outcome says happened — the value the script answered, or the
@@ -159,5 +182,29 @@ mod tests {
         let short = json!({ "ops": [] });
         let why = op_value(&short, 0).unwrap_err();
         assert!(why.contains("0 ops"), "{why}");
+    }
+
+    /// The return trip is the same op with the run in its arguments: a resume that
+    /// named a different mount or dropped the script would be a different step.
+    #[test]
+    fn a_resume_is_the_same_step_carrying_the_journal_and_the_answers() {
+        let step = Step {
+            mount: "score",
+            language: "score",
+            source: "a = ask(q: \"who?\")",
+            args: &json!({ "n": 1 }),
+        };
+        let job = resume_step("job-1", "channel-3", &step, "AQID", &json!({ "1": 42 }));
+
+        assert_eq!(job["id"], "job-1");
+        let call = &job["ops"][0]["call"];
+        assert_eq!(call["executor"], "score/channel-3");
+        assert_eq!(call["entry"], "execute");
+        assert_eq!(call["language"], "score");
+        assert_eq!(call["args"]["code"], "a = ask(q: \"who?\")", "the program travels again");
+        assert_eq!(
+            call["args"]["args"],
+            json!({ "resume": { "journal": "AQID", "answers": { "1": 42 } } })
+        );
     }
 }
