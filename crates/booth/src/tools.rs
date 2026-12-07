@@ -24,6 +24,8 @@
 
 use serde_json::{json, Value};
 
+use crate::plan;
+
 /// How a tool's execution behaves (ADR-0004 §6) — the field Phase 2.5's cold
 /// path reads and the one Phase 5's `tool_invoke_count` hangs on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -821,13 +823,8 @@ fn create_skill(
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        let plan = schedule_plan(&text, "create_skill")?;
-        let problems = schematic::validate(&plan);
-        if !problems.is_empty() {
-            return Ok(json!({
-                "ok": false,
-                "problems": problems.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>(),
-            }));
+        if let Err(why) = plan::check(&text) {
+            return Ok(json!({ "ok": false, "problems": [format!("create_skill: {why}")] }));
         }
         body["steps"] = json!(text);
     }
@@ -986,10 +983,6 @@ fn next_run_id() -> u64 {
     }
 }
 
-/// How many drive rounds one `start` may take. A conforming plan converges in a
-/// handful; the bound exists so a defect spins in the caller's hands, not here.
-const MAX_ROUNDS: usize = 32;
-
 /// One round's ready calls as ONE job (ADR-0019 §5 step 2).
 ///
 /// The fold has already resolved every activation's inputs, so a round is an op
@@ -1001,9 +994,6 @@ const MAX_ROUNDS: usize = 32;
 /// reads the same whichever road ran it.
 /// What one call answered: its value, and what the run's log records for it.
 type CallAnswer = Result<(Value, Value), String>;
-
-/// A round's calls by the activation that asked for them.
-type RoundAnswers = std::collections::BTreeMap<(String, u32, u32), CallAnswer>;
 
 fn dispatch_round(
     doors: &mut impl Doors,
@@ -1083,223 +1073,223 @@ fn dispatch_round(
     Ok(results)
 }
 
-/// Drive one run: execute every activation the ENGINE can execute, until there
-/// are none left.
-fn drive(
-    doors: &mut impl Doors,
-    world: &World<'_>,
-    store_url: &str,
-    plan: &schematic::Plan,
-    run: &mut schematic::Run,
-    walked: &mut Vec<Walked>,
-) -> Result<Vec<Value>, String> {
-    let mut trace: Vec<Value> = Vec::new();
-    for _round in 0..MAX_ROUNDS {
-        let readiness = schematic::ready(plan, run);
-        // Gather the round's calls before running any: the door takes a whole
-        // round as one job, and the fold has already resolved every input, so
-        // there is nothing left to wait for between them.
-        let mut calls: Vec<(u64, Value)> = Vec::new();
-        let mut keys: Vec<(String, u32, u32)> = Vec::new();
-        for activation in &readiness.ready {
-            let Some(step) = plan.step(&activation.step) else {
-                continue;
-            };
-            if let schematic::Kind::Call { code: Some(code_id), .. } = &step.kind {
-                calls.push((*code_id, serde_json::to_value(&activation.inputs).unwrap_or(Value::Null)));
-                keys.push((activation.step.clone(), activation.pass, activation.attempt));
-            }
-        }
-        let answered = if calls.is_empty() {
-            Vec::new()
-        } else {
-            dispatch_round(doors, world, store_url, &calls, "start", walked)?
-        };
-        let mut ran = RoundAnswers::new();
-        for (key, answer) in keys.into_iter().zip(answered) {
-            ran.insert(key, answer);
-        }
-        let mut progress = false;
-        for activation in readiness.ready {
-            let Some(step) = plan.step(&activation.step) else {
-                continue;
-            };
-            let output = match &step.kind {
-                // A call is the engine's: the row runs on the mount that serves
-                // its language, with the step's inputs RESOLVED (the script sees
-                // values, not the plan's paths).
-                schematic::Kind::Call { code: Some(code_id), .. } => {
-                    let inputs = json!(activation.inputs);
-                    // The round already ran this call at the door; a call the round
-                    // did not carry (no code row, or nothing to send) runs here.
-                    let key = (activation.step.clone(), activation.pass, activation.attempt);
-                    let attempt = match ran.remove(&key) {
-                        Some(attempt) => attempt,
-                        None => run_one(doors, world, store_url, *code_id, &inputs, "start", walked),
-                    };
-                    match attempt {
-                        Ok((value, answer)) => {
-                            trace.push(json!({ "step": activation.step, "pass": activation.pass,
-                                               "attempt": activation.attempt, "output": answer }));
-                            value
-                        }
-                        // A failed ATTEMPT is still an attempt. It goes into the log
-                        // — so the plan's budget edges can count it, and a resumed
-                        // run knows which step failed and why — and the pass carries
-                        // on: a failure that aborted the drive would leave no run at
-                        // all, which is the one outcome that loses information.
-                        //
-                        // The step therefore completes with `{failed: true, reason}`,
-                        // and the fold's next move is the plan's own: a fallback edge
-                        // fires, and a plan that wants to retry wires a budgeted back
-                        // edge as its fallback.
-                        Err(reason) => {
-                            trace.push(json!({ "step": activation.step, "pass": activation.pass,
-                                               "attempt": activation.attempt, "failed": true,
-                                               "reason": reason }));
-                            json!({ "failed": true, "reason": reason })
-                        }
-                    }
-                }
-                // An end dispatches nothing: its inputs ARE the run's result.
-                schematic::Kind::End {} => {
-                    let value = json!(activation.inputs);
-                    trace.push(json!({ "step": activation.step, "pass": activation.pass,
-                                       "attempt": activation.attempt, "output": value,
-                                       "terminal": true }));
-                    value
-                }
-                // A send leaves the run: the subject picks the door, and a
-                // subject nobody here serves leaves the step READY — parked, not
-                // dropped, because a message that vanished cannot report itself.
-                schematic::Kind::Send { subject, payload } => {
-                    let body = payload.clone().unwrap_or_else(|| json!(activation.inputs));
-                    // THE PAGE IS NOT A STORE. A send to it completes here — nobody
-                    // reads a send's value, by definition — and the trace carries what
-                    // the edge must draw. The addresses are resolved against the log,
-                    // because only the log knows which passes of that step exist; the
-                    // run's own id is the caller's (this fn is given a run, not its
-                    // address), so the caller composes the final id.
-                    if subject == UI_SUBJECT {
-                        let mut entry = json!({ "step": activation.step, "pass": activation.pass,
-                                                "attempt": activation.attempt, "subject": subject,
-                                                "output": body });
-                        if let Some(named) = body.get("clear").and_then(Value::as_str) {
-                            entry["clear"] = json!(run
-                                .entries
-                                .iter()
-                                .filter(|past| past.step == named)
-                                .map(|past| json!({ "step": past.step, "pass": past.pass,
-                                                    "attempt": past.attempt }))
-                                .collect::<Vec<_>>());
-                        }
-                        trace.push(entry);
-                        body
-                    } else {
-                        let Some((_, area)) = SUBJECTS.iter().find(|(served, _)| served == subject)
-                        else {
-                            continue;
-                        };
-                        let scope = world.scope("start")?;
-                        let answer = doors.post(&format!("{store_url}/{area}/{scope}"), &body)?;
-                        trace.push(json!({ "step": activation.step, "pass": activation.pass,
-                                           "attempt": activation.attempt, "subject": subject,
-                                           "output": answer }));
-                        answer
-                    }
-                }
-                // A call by ADDRESS and a request are not the engine's: one is a
-                // route this deployment may not mount, the other waits for a
-                // person. Both stay ready and the caller decides.
-                _ => continue,
-            };
-            schematic::advance(
-                plan,
-                run,
-                schematic::Entry {
-                    step: activation.step.clone(),
-                    pass: activation.pass,
-                    attempt: activation.attempt,
-                    output,
-                },
-            )
-            .map_err(|reject| format!("start: {reject}"))?;
-            progress = true;
-        }
-        if !progress {
-            break;
-        }
-    }
-    Ok(trace)
+/// A run is driven by a SCORE PROGRAM, and this is the deployment's half of it
+/// (ADR-0021): the host that answers `call` with a job at the door, says what a `send`
+/// says, parks what a `request` asks, and takes what an `end` hands over. It keeps the
+/// log the model reads (`ran`), because the engine's journal is the run's state, not its
+/// story.
+struct PlanHost<'a, 'w, D: Doors> {
+    doors: &'a mut D,
+    world: &'a World<'w>,
+    store_url: &'a str,
+    /// Which door is driving — `start` or `advance`; the store and the counters read it.
+    door: &'a str,
+    walked: &'a mut Vec<Walked>,
+    ran: Vec<Value>,
+    result: Option<Value>,
+    asks: usize,
+    /// The steps this run has already put a row on screen for, from the run's own
+    /// document: a `send … clear` names a step that may have fired in an earlier call.
+    rows: Vec<String>,
 }
 
-/// What the run is waiting for a PERSON to answer: the ready steps whose kind is
-/// `request`, in the shape a renderer needs — the form as data (it already is:
-/// schematic's `Form` is fields and types, not a schema language), the inputs
-/// already resolved, and the `(step, pass, attempt)` that `advance` takes to
-/// record the answer when it comes.
-///
-/// This is the whole of the engine's opinion about interaction: it says what is
-/// missing and where the answer goes. Drawing it is the host's, and so is
-/// deciding which of several waiting requests a person sees first.
-fn waiting(readiness: &schematic::Readiness, plan: &schematic::Plan) -> Vec<Value> {
-    readiness
-        .ready
-        .iter()
-        .filter_map(|activation| {
-            let step = plan.step(&activation.step)?;
-            match &step.kind {
-                schematic::Kind::Request { form, .. } => Some(json!({
-                    "step": activation.step,
-                    "pass": activation.pass,
-                    "attempt": activation.attempt,
-                    "form": serde_json::to_value(form).unwrap_or(Value::Null),
-                    "inputs": activation.inputs,
-                })),
-                _ => None,
+impl<D: Doors> plan::Host for PlanHost<'_, '_, D> {
+    fn call(&mut self, round: &[plan::Call]) -> Vec<Result<plan::PlanValue, String>> {
+        let calls: Vec<(u64, Value)> = round
+            .iter()
+            .map(|call| (call.code, plan::out(&call.args)))
+            .collect();
+        let answers = match dispatch_round(
+            self.doors,
+            self.world,
+            self.store_url,
+            &calls,
+            self.door,
+            self.walked,
+        ) {
+            Ok(answers) => answers,
+            // The door refused the round before anything ran, so every op in it gets
+            // that one reason: a step that never reached a node is a failed attempt, and
+            // a failed attempt is a value the program's own edges decide about
+            // (ADR-0003 §3) — never a turn failure.
+            Err(reason) => {
+                for call in round {
+                    self.ran.push(json!({
+                        "step": call.node, "failed": true, "reason": reason,
+                    }));
+                }
+                return round.iter().map(|_| Err(reason.clone())).collect();
             }
+        };
+        answers
+            .into_iter()
+            .zip(round)
+            .map(|(answer, call)| match answer {
+                Ok((value, logged)) => {
+                    self.ran.push(json!({ "step": call.node, "output": logged }));
+                    plan::into(&value)
+                }
+                Err(reason) => {
+                    self.ran.push(json!({
+                        "step": call.node, "failed": true, "reason": reason,
+                    }));
+                    Err(reason)
+                }
+            })
+            .collect()
+    }
+
+    fn send(
+        &mut self,
+        node: &str,
+        subject: &str,
+        payload: &plan::PlanValue,
+    ) -> Result<plan::PlanValue, String> {
+        let body = plan::out(payload);
+        // THE PAGE IS NOT A STORE. A send to it completes here — nobody reads a send's
+        // value, by definition — and the trace carries what the edge must draw. The
+        // addresses are resolved against the log, because only the log knows which steps
+        // ran; the run's own id belongs to the caller (this fn is given a run, not its
+        // address), so the caller composes the final id.
+        if subject == UI_SUBJECT {
+            let mut entry = json!({ "step": node, "subject": subject, "output": body });
+            if let Some(named) = body.get("clear").and_then(Value::as_str) {
+                // The rows to drop: named steps the run has shown, in this call or any
+                // earlier one — the run's document is what remembers the earlier ones.
+                let known = self.rows.iter().any(|row| row == named);
+                let ran = self
+                    .ran
+                    .iter()
+                    .any(|past| past.get("step").and_then(Value::as_str) == Some(named));
+                let cleared: Vec<Value> = if known || ran {
+                    vec![json!({ "step": named })]
+                } else {
+                    Vec::new()
+                };
+                entry["clear"] = json!(cleared);
+            }
+            self.ran.push(entry);
+            return Ok(plan::PlanValue::Unit);
+        }
+        let Some((_, area)) = SUBJECTS.iter().find(|(served, _)| *served == subject) else {
+            // A send with no door cannot report itself, so it is refused where it is seen
+            // rather than dropped: the program reads the failure and its edges decide.
+            let reason = format!("nothing in this deployment serves the subject `{subject}`");
+            self.ran.push(json!({ "step": node, "subject": subject, "failed": true, "reason": reason }));
+            return Err(reason);
+        };
+        let scope = self.world.scope(self.door)?;
+        let answer = self
+            .doors
+            .post(&format!("{}/{area}/{scope}", self.store_url), &body)?;
+        self.ran.push(json!({ "step": node, "subject": subject, "output": answer }));
+        plan::into(&answer)
+    }
+
+    fn request(
+        &mut self,
+        node: &str,
+        form: &plan::PlanValue,
+        _inputs: &plan::PlanValue,
+    ) -> Result<String, String> {
+        self.asks += 1;
+        // A step that PARKED is in the log too: it fired, and the run has a row a page
+        // may now be showing — which is what a later `send … clear` names.
+        self.ran.push(json!({
+            "step": node, "parked": true, "form": plan::out(form),
+        }));
+        Ok(format!("{node}#{}", self.asks))
+    }
+
+    fn end(&mut self, node: &str, inputs: &plan::PlanValue) -> Result<(), String> {
+        let value = plan::out(inputs);
+        self.ran.push(json!({ "step": node, "output": value, "terminal": true }));
+        self.result = Some(value);
+        Ok(())
+    }
+}
+
+/// What the run is waiting for a PERSON to answer, in the shape a renderer needs: the
+/// form as data (the program writes it as a record), and the step it belongs to.
+///
+/// This is the whole of the engine's opinion about interaction: it says what is missing
+/// and where the answer goes. Drawing it is the host's, and so is deciding which of
+/// several waiting requests a person sees first.
+fn requests(waiting: &[plan::Wait]) -> Vec<Value> {
+    waiting
+        .iter()
+        .map(|wait| {
+            json!({
+                "step": wait.node,
+                "key": wait.key,
+                "form": plan::out(&wait.form),
+            })
         })
         .collect()
 }
 
-/// The run's result: the inputs the first `end` it reached was given, or `null`
-/// while no path has closed.
-fn run_result(plan: &schematic::Plan, run: &schematic::Run) -> Value {
-    for entry in &run.entries {
-        if plan
-            .step(&entry.step)
-            .is_some_and(|step| matches!(step.kind, schematic::Kind::End {}))
-        {
-            return entry.output.clone();
-        }
-    }
-    Value::Null
+/// The run's origin, which is the ONE place `advance` learns which skill a run belongs to
+/// — `skill:{scope}/{id}`, the one form this booth writes.
+const ORIGIN_PREFIX: &str = "skill:";
+
+/// The run document k10r stores. k10r never reads it, so its shape is this side's; the
+/// journal rides inside it as base64 (the store's column is text) and the origin rides
+/// beside it, because the journal's inputs are the PROGRAM's — a run does not get to add
+/// a field the program never declared.
+fn run_doc(origin: &str, journal: &[u8], rows: &[String]) -> String {
+    use base64::Engine;
+    json!({
+        "origin": origin,
+        "journal": base64::engine::general_purpose::STANDARD.encode(journal),
+        // The steps this run has shown a person something for. The journal holds the
+        // same history but reads only through the engine; a page's `clear` names a step
+        // that may have fired in an earlier call, so the document keeps the list.
+        "rows": rows,
+    })
+    .to_string()
 }
 
-/// The plan hash a run is stamped with: FNV-1a over the plan's JSON.
-///
-/// An IDENTITY, not a checksum to defend anything with — the run records which
-/// plan it started from, so a skill edited mid-run is visible rather than
-/// silently re-interpreted. Deliberately not a cryptographic hash: nothing bets
-/// security on it, and a dependency for a label would be the wrong trade.
-fn plan_hash(text: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{hash:016x}")
+/// The origin and journal a stored run carries.
+fn read_run_doc(doc: &str) -> Result<(String, Vec<u8>, Vec<String>), String> {
+    use base64::Engine;
+    let parsed: Value = serde_json::from_str(doc)
+        .map_err(|e| format!("the stored run is not a run document: {e}"))?;
+    let origin = parsed
+        .get("origin")
+        .and_then(Value::as_str)
+        .ok_or(
+            "the stored run names no origin — a run written by a fold this booth no longer \
+             has cannot be advanced, because nothing says which skill it belongs to",
+        )?
+        .to_string();
+    let journal = parsed
+        .get("journal")
+        .and_then(Value::as_str)
+        .ok_or("the stored run carries no journal")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(journal)
+        .map_err(|e| format!("the stored run's journal is not base64: {e}"))?;
+    let rows = parsed
+        .get("rows")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((origin, bytes, rows))
 }
 
-/// `start`: a skill's plan becomes a run (gravity ADR-0011 §7).
+/// `start`: a skill's program becomes a run (ADR-0011 §7, ADR-0021).
 ///
-/// The plan is VALIDATED before a run exists, and a plan with problems is refused
-/// whole — `ok: false` plus the problem list, nothing written. A run that started
-/// from a plan the engine already knows is broken would be a half-task the model
-/// then has to reason its way out of.
+/// The program is VALIDATED before a run exists, and a program with problems is refused
+/// whole — `ok: false` plus the problem, nothing written. A run that started from a
+/// program the engine already knows is broken would be a half-task the model then has to
+/// reason its way out of.
 ///
-/// The snapshot goes to k10r's run table, which stores the engine's document and
-/// never reads it: the run's shape belongs to this side.
+/// The snapshot goes to k10r's run table, which stores the engine's document and never
+/// reads it: the run's shape belongs to this side.
 fn start(
     doors: &mut impl Doors,
     args: &Value,
@@ -1317,84 +1307,77 @@ fn start(
         .get("steps")
         .and_then(Value::as_str)
         .ok_or("start: the skill answered no `steps`")?;
-    let plan = schedule_plan(text, "start")?;
+    let params: std::collections::BTreeMap<String, plan::PlanValue> = match args
+        .get("params")
+        .and_then(Value::as_object)
+    {
+        Some(map) => map
+            .iter()
+            .map(|(name, value)| plan::into(value).map(|v| (name.clone(), v)))
+            .collect::<Result<_, _>>()?,
+        None => std::collections::BTreeMap::new(),
+    };
 
-    let problems = schematic::validate(&plan);
-    if !problems.is_empty() {
-        return Ok(json!({
-            "ok": false,
-            "problems": problems.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>(),
-        }));
-    }
-
-    let hash = plan_hash(text);
-    // The run remembers WHERE it came from, not just which plan it is: a run can
-    // outlive the turn that started it by days, and whoever picks it up again is
-    // not holding the skill id the model had in hand. `plan_hash` says "same
-    // definition", the origin says "which one".
-    let mut run = schematic::Run::new(hash.clone()).with_origin(format!("skill:{scope}/{skill_id}"));
-    if let Some(params) = args.get("params").and_then(Value::as_object) {
-        for (name, value) in params {
-            run.params.insert(name.clone(), value.clone());
-        }
-    }
-    // The run drives itself as far as the plan allows: every ready `call` runs on
-    // its mount, every `end` closes its path, and the loop stops when nothing left
-    // is the engine's to dispatch. A `request` waits for a person and a `send` for
-    // a subject this deployment may not serve — both stay in the ready set, which
-    // is the answer the caller gets.
-    // A run IS the skill being used (k10r ADR-0018's counters are about the
-    // PROCEDURE, not about which door reached it): the attempt is counted before
-    // anything runs, and the success only if the drive came back with no failed
-    // entry — `calls > ok` is what a reader looks for.
+    // A run IS the skill being used (k10r ADR-0018's counters are about the PROCEDURE, not
+    // about which door reached it): the attempt is counted before anything runs, and the
+    // success only if the drive came back with no failed entry — `calls > ok` is what a
+    // reader looks for.
     touch(doors, store_url, "skills", scope, skill_id, "attempt");
-    let trace = drive(doors, world, store_url, &plan, &mut run, walked)?;
-    if !trace.iter().any(|entry| entry.get("failed").is_some()) {
+    let (run, ran, result) = {
+        let mut host = PlanHost {
+            doors,
+            world,
+            store_url,
+            door: "start",
+            walked,
+            ran: Vec::new(),
+            result: None,
+            asks: 0,
+            rows: Vec::new(),
+        };
+        match plan::start(text, &mut host, params) {
+            Ok(run) => (run, host.ran, host.result),
+            Err(why) => return Ok(json!({ "ok": false, "problems": [why] })),
+        }
+    };
+    if !ran.iter().any(|entry| entry.get("failed").is_some()) {
         touch(doors, store_url, "skills", scope, skill_id, "success");
     }
 
-    // The engine issues the run's id: k10r stores what it is handed and never
-    // allocates one, because a run is the engine's object, not the corpus's.
+    // The engine issues the run's id: k10r stores what it is handed and never allocates
+    // one, because a run is the engine's object, not the corpus's.
     let run_id = next_run_id();
+    let rows: Vec<String> = run.waiting.iter().map(|wait| wait.node.clone()).collect();
+    let doc = run_doc(&format!("{ORIGIN_PREFIX}{scope}/{skill_id}"), &run.journal, &rows);
     let revision = doors.put(
         &format!("{store_url}/runs/{scope}/{run_id}"),
-        &json!({ "doc": schematic::run_to_json(&run), "ts_ms": run_id }),
+        &json!({ "doc": doc, "ts_ms": run_id }),
     )?;
-    let readiness = schematic::ready(&plan, &run);
     Ok(json!({
         "ok": true,
         "run_id": run_id,
-        "plan_hash": hash,
+        "graph": run.graph,
         "revision": revision.get("revision").cloned().unwrap_or(Value::Null),
-        "ran": trace,
-        "result": run_result(&plan, &run),
-        "ready": readiness.ready.iter().map(|a| json!({
-            "step": a.step,
-            "pass": a.pass,
-            "attempt": a.attempt,
-            "inputs": a.inputs,
-        })).collect::<Vec<_>>(),
-        "blocked": readiness.blocked.iter().map(|b| format!("{b:?}")).collect::<Vec<_>>(),
-        "requests": waiting(&readiness, &plan),
-        "complete": readiness.complete,
-        "stalled": readiness.stalled,
+        "ran": ran,
+        "result": result.unwrap_or(Value::Null),
+        "requests": requests(&run.waiting),
+        "complete": run.waiting.is_empty(),
     }))
 }
 
-/// The `(scope, skill)` a run's origin spells — `skill:{scope}/{id}`, the one form
-/// this booth writes, and the ONLY place `advance` learns which skill a run belongs to.
-fn origin_of(run: &schematic::Run) -> Option<(u64, u64)> {
-    let rest = run.origin.as_deref()?.strip_prefix("skill:")?;
+/// The `(scope, skill)` a run's origin spells.
+fn origin_of(origin: &str) -> Option<(u64, u64)> {
+    let rest = origin.strip_prefix(ORIGIN_PREFIX)?;
     let (scope, skill) = rest.split_once('/')?;
     Some((scope.parse().ok()?, skill.parse().ok()?))
 }
 
-/// `advance`: one completion into a run, then the next ready set (ADR-0011 §7).
+/// `advance`: one answer into a run, then whatever it unblocked (ADR-0011 §7, ADR-0021).
 ///
-/// The PLAN is re-read rather than trusted from the run: `plan_hash` is the
-/// identity, and a skill edited mid-run is refused instead of being re-interpreted
-/// under the old run's entries — the definition changed, so the run is over as
-/// an instance of it.
+/// The PROGRAM is re-read rather than trusted from the run: the journal's header carries
+/// the graph's fingerprint, and a skill edited mid-run is refused instead of being
+/// re-interpreted under the old run — the definition changed, so the run is over as an
+/// instance of it.
 fn advance_run(
     doors: &mut impl Doors,
     args: &Value,
@@ -1411,47 +1394,20 @@ fn advance_run(
         .and_then(Value::as_str)
         .ok_or("advance: `step` is required (the step id that finished)")?
         .to_string();
-    // Passes and attempts are ZERO-based in the fold (`ready` starts a step at
-    // pass 0, attempt 0), so the default is the first pass's first attempt.
-    let pass = args.get("pass").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let attempt = args.get("attempt").and_then(Value::as_u64).unwrap_or(0) as u32;
     let output = args.get("output").cloned().unwrap_or(Value::Null);
 
     // WHICH skill: the RUN says, and only the run. It carries the address it started
-    // from, so an advance is possible from anywhere — another device, another day, a
-    // page that never saw the starting call. An argument naming the skill would be a
-    // second copy of the same fact, and two copies disagree eventually.
-    let (scope, skill_id) = {
-        let read_scope = world.scope("advance")?;
-        let stored = doors.get(&format!("{store_url}/runs/{read_scope}/{run_id}"))?;
-        let doc = stored
-            .get("doc")
-            .and_then(Value::as_str)
-            .ok_or("advance: the run answer carried no document")?;
-        let run = schematic::run_from_json(doc)
-            .map_err(|e| format!("advance: the stored run is not a run: {e}"))?;
-        origin_of(&run).ok_or(
-            "advance: this run names no origin — a run started before origins existed cannot \
-             be advanced, because nothing says which skill it belongs to",
-        )?
-    };
-
-    let skill = doors.get(&format!("{store_url}/skills/{scope}/{skill_id}"))?;
-    let text = skill
-        .get("steps")
-        .and_then(Value::as_str)
-        .ok_or("advance: the skill answered no `steps`")?;
-    let plan = schedule_plan(text, "advance")?;
-    let hash = plan_hash(text);
-
-    let url = format!("{store_url}/runs/{scope}/{run_id}");
-    // READ, APPEND, WRITE BACK — conditional on the revision that was read. A run
-    // is advanced from more than one place (two devices of one account, a turn and
-    // a page), and the log is the whole record: two writers each reading revision
-    // N would erase one completion apiece. The store refuses the stale write; the
-    // entry is idempotent, so re-reading and applying it again is correct — it
+    // from, so an advance is possible from anywhere — another device, another day, a page
+    // that never saw the starting call. An argument naming the skill would be a second
+    // copy of the same fact, and two copies disagree eventually.
+    let read_scope = world.scope("advance")?;
+    let url = format!("{store_url}/runs/{read_scope}/{run_id}");
+    // READ, APPEND, WRITE BACK — conditional on the revision that was read. A run is
+    // advanced from more than one place (two devices of one account, a turn and a page),
+    // and the log is the whole record: two writers each reading revision N would erase one
+    // answer apiece. The store refuses the stale write, and the answer is idempotent — it
     // either lands once or is already there.
-    let mut settled: Option<(schematic::Run, bool, Vec<Value>)> = None;
+    let mut settled: Option<(bool, Vec<Value>, Vec<plan::Wait>)> = None;
     let mut last_error = String::new();
     for _attempt in 0..3 {
         let stored = doors.get(&url)?;
@@ -1459,88 +1415,72 @@ fn advance_run(
             .get("doc")
             .and_then(Value::as_str)
             .ok_or("advance: the run answer carried no document")?;
-        let mut run = schematic::run_from_json(doc)
-            .map_err(|e| format!("advance: the stored run is not a run: {e}"))?;
-        if run.plan_hash != hash {
-            return Ok(json!({
-                "ok": false,
-                "stale": true,
-                "why": format!(
-                    "the run started from plan {} and the skill is now {hash}: the definition \
-                     moved, so this run cannot be advanced under it",
-                    run.plan_hash
-                ),
-            }));
-        }
-        let written = match schematic::advance(
-            &plan,
-            &mut run,
-            schematic::Entry {
-                step: step.clone(),
-                pass,
-                attempt,
-                output: output.clone(),
-            },
-        ) {
-            Ok(schematic::Advanced::Appended) => true,
-            Ok(schematic::Advanced::Duplicate) => false,
-            Err(reject) => return Err(format!("advance: {reject}")),
+        let (origin, journal, rows) = read_run_doc(doc)?;
+        let (scope, skill_id) = origin_of(&origin).ok_or(
+            "advance: this run names no origin — a run started before origins existed \
+             cannot be advanced, because nothing says which skill it belongs to",
+        )?;
+        let skill = doors.get(&format!("{store_url}/skills/{scope}/{skill_id}"))?;
+        let text = skill
+            .get("steps")
+            .and_then(Value::as_str)
+            .ok_or("advance: the skill answered no `steps`")?;
+        let answer = plan::into(&output)?;
+        let (run, ran) = {
+            let mut host = PlanHost {
+                doors,
+                world,
+                store_url,
+                door: "advance",
+                walked,
+                ran: Vec::new(),
+                result: None,
+                asks: 0,
+                rows: rows.clone(),
+            };
+            match plan::resume(text, &journal, &[(step.clone(), answer)], &mut host) {
+                Ok(run) => (run, host.ran),
+                // An answer nobody is waiting for (a second device answering the same
+                // form, a page retrying) is not an error: the run had already heard it.
+                Err(why) if why.contains("is not waiting") => {
+                    return Ok(json!({ "ok": true, "written": false, "why": why }));
+                }
+                Err(why) => return Err(format!("advance: {why}")),
+            }
         };
         let rev = stored.get("revision").and_then(Value::as_u64).unwrap_or(0) as u32;
-        // WHAT CAN RUN, RUNS — the completion that just landed may have unblocked
-        // steps the engine can do itself, and a caller should not have to loop over
-        // `advance` to make that happen. Both go in ONE write: the answer and its
-        // consequences are one revision of the log, so a reader never sees an answer
-        // that has not been acted on.
-        let trace = drive(doors, world, store_url, &plan, &mut run, walked)?;
-        let body = json!({ "doc": schematic::run_to_json(&run), "rev": rev });
+        let mut rows = rows;
+        for wait in &run.waiting {
+            if !rows.contains(&wait.node) {
+                rows.push(wait.node.clone());
+            }
+        }
+        let body = json!({ "doc": run_doc(&origin, &run.journal, &rows), "rev": rev });
         match doors.put(&url, &body) {
             Ok(_) => {
-                settled = Some((run, written, trace));
+                settled = Some((true, ran, run.waiting));
                 break;
             }
-            // Someone wrote between this read and this write. One more round: the
-            // re-read resumes from the log, so a step already recorded is not run
-            // twice, and the entry that did not land is applied again.
+            // Someone wrote between this read and this write. One more round: the re-read
+            // resumes from the journal, so an answer already recorded is not applied twice.
             Err(error) => last_error = error,
         }
     }
-    let Some((run, written, trace)) = settled else {
+    let Some((written, ran, waiting)) = settled else {
         return Err(format!(
-            "advance: the run stayed busy across three reads — somebody else is driving it ({last_error})"
+            "advance: the run stayed busy across three reads — somebody else is driving it \
+             ({last_error})"
         ));
     };
-    let readiness = schematic::ready(&plan, &run);
     Ok(json!({
         "ok": true,
         "written": written,
-        // What this call's aftermath ran (a completion can unblock steps the engine
-        // does itself), each with its own step address and answer.
-        "ran": trace,
-        "ready": readiness.ready.iter().map(|a| json!({
-            "step": a.step,
-            "pass": a.pass,
-            "attempt": a.attempt,
-            "inputs": a.inputs,
-        })).collect::<Vec<_>>(),
-        "blocked": readiness.blocked.iter().map(|b| format!("{b:?}")).collect::<Vec<_>>(),
-        "requests": waiting(&readiness, &plan),
-        "complete": readiness.complete,
-        "stalled": readiness.stalled,
+        // What this call's aftermath ran (an answer can unblock steps the engine does
+        // itself), each with its own step and answer.
+        "ran": ran,
+        "requests": requests(&waiting),
+        "complete": waiting.is_empty(),
     }))
-}
-
-/// A skill's `steps` as a plan. A skill written before plans existed carries an
-/// ORDERED ARRAY of steps, and saying so is better than guessing at one: the two
-/// shapes mean different things (an array says "next", a plan says "when the
-/// inputs resolve"), so the refusal names the migration instead of performing it.
-///
-/// The refusal is the KERNEL's (`schematic::plan_from_declaration`): the shape is
-/// the model's, so the sentence lives where the model is defined and every host
-/// refuses it with the same words. What belongs to this door is the name in front
-/// — the kernel is handed text and cannot know which door read it.
-fn schedule_plan(text: &str, door: &str) -> Result<schematic::Plan, String> {
-    schematic::plan_from_declaration(text).map_err(|err| format!("{door}: {err}"))
 }
 
 /// What a code row needs before a node is asked to run it: the mount that serves
@@ -2083,33 +2023,67 @@ mod tests {
     }
 
 
-    /// The plan k10r hands back as the skill's `steps`: two steps, one control
-    /// edge, an exit.
-    const PLAN: &str = r#"{
-      "schema_version": 1,
-      "steps": [
-        { "id": "fetch", "kind": "call", "code": 7,
-          "inputs": { "url": "https://example.invalid/a" },
-          "out_edges": [{ "to": "done" }] },
-        { "id": "done", "kind": "end", "inputs": { "body": "$.fetch.body" } }
-      ]
-    }"#;
+    /// The program k10r hands back as the skill's `steps`: one call, its value wired into
+    /// the exit. A plan is a score program (ADR-0021), so an input is an EDGE and the
+    /// `end` step is what the run's result is.
+    const PLAN: &str = "fetch = call(code: 7, url: \"https://example.invalid/a\")\n\
+                        done = end()\n\
+                        fetch -> done<body|>\n";
 
+    /// Two entry calls and one exit: both calls are ready in the same phase.
+    const TWO_CALLS: &str = "a = call(code: 7, who: \"me\")\n\
+                             b = call(code: 8, who: \"you\")\n\
+                             done = end()\n\
+                             a -> done<va|>\n\
+                             b -> done<vb|>\n";
 
-    /// A round's calls leave as ONE job (ADR-0019 §5 step 2): the fold resolved
-    /// both inputs already, so the two entry steps of a plan are two ops in the
-    /// same envelope, in the plan's order — not two door round-trips.
-    const TWO_CALLS: &str = r#"{
-      "schema_version": 1,
-      "steps": [
-        { "id": "a", "kind": "call", "code": 7, "inputs": { "who": "me" },
-          "out_edges": [{ "to": "end" }] },
-        { "id": "b", "kind": "call", "code": 8, "inputs": { "who": "you" },
-          "out_edges": [{ "to": "end" }] },
-        { "id": "end", "kind": "end", "inputs": {} }
-      ]
-    }"#;
+    /// A run's document, made the way the booth makes one: by RUNNING the program. A
+    /// journal is the engine's, so a test cannot draw one — and that is the point of the
+    /// seam (ADR-0021).
+    fn started(program: &str, mounts: &[(String, String)]) -> String {
+        let mut doors = Recorder::default()
+            .answering("/skills/37/9", json!({ "steps": program }))
+            .answering(
+                "/code/37/7",
+                json!({ "language": "python", "source": "fetch()", "description": "fetch it" }),
+            )
+            .answering(
+                "/code/37/8",
+                json!({ "language": "python", "source": "b()", "description": "second" }),
+            );
+        let value = call(
+            &mut doors,
+            "start",
+            &json!({ "skill_id": 9 }),
+            &world(mounts, "s-1"),
+            &mut Vec::new(),
+        )
+        .expect("the program started");
+        assert_eq!(value["ok"], true, "{value}");
+        doors
+            .puts
+            .first()
+            .expect("the run was written")
+            .1["doc"]
+            .as_str()
+            .expect("a document")
+            .to_string()
+    }
 
+    /// The journal inside a stored run document, decoded — what a reader of the log sees.
+    fn journal_of(doc: &str) -> String {
+        use base64::Engine;
+        let parsed: Value = serde_json::from_str(doc).expect("a run document");
+        let text = parsed["journal"].as_str().expect("a journal");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .expect("base64");
+        String::from_utf8_lossy(&bytes).to_string()
+    }
+
+    /// A round's calls leave as ONE job (ADR-0019 §5 step 2): the fold resolved both
+    /// inputs already, so the two entry steps of a program are two ops in the same
+    /// envelope, in the program's order — not two door round-trips.
     #[test]
     fn a_round_goes_out_as_one_job_with_one_op_per_step() {
         let mounts = python_mount();
@@ -2148,10 +2122,7 @@ mod tests {
         assert_eq!(ops[0]["call"]["args"]["args"], json!({ "who": "me" }));
         assert_eq!(ops[1]["call"]["args"]["args"], json!({ "who": "you" }));
 
-
         // Both steps are in the run's log, each with the answer its own op gave.
-        // (The `end` step appears once per edge into it — the plan's own
-        // semantics, not this route's — so the assert is on the calls.)
         let ran: Vec<&Value> = value["ran"]
             .as_array()
             .expect("a trace")
@@ -2165,9 +2136,9 @@ mod tests {
         assert_eq!(ran[1]["output"]["v"], 2);
     }
 
-    /// A mount that refuses is a failed ATTEMPT in the log, not an aborted
-    /// drive: the run still exists, and the plan's own fallback edge is what
-    /// gets to decide what happens next.
+    /// A mount that refuses is a failed ATTEMPT in the log, not an aborted drive: the run
+    /// still exists, the step's value is `{failed, reason}` (ADR-0003 §3), and the
+    /// program's own edges decide what happens next.
     #[test]
     fn a_mount_that_refuses_is_a_failed_attempt_in_the_log() {
         let mounts = python_mount();
@@ -2193,15 +2164,22 @@ mod tests {
             ran[0]["reason"].as_str().unwrap().contains("did not answer"),
             "the node's own words travel: {value}"
         );
+        // The exit still ran: a refusal is a VALUE, so the edge into `done` carried it.
+        assert_eq!(ran[1]["step"], "done", "the exit fired on the failure value: {value}");
+        assert_eq!(ran[1]["output"]["body"]["failed"], true, "{value}");
     }
 
-    /// `start` writes ONE snapshot and answers the ready set: the plan's entry
-    /// step may run, the exit may not.
+    /// `start` writes ONE snapshot: the run's journal and the origin it came from, and
+    /// the whole program runs as far as it can in this call.
     #[test]
-    fn start_writes_the_snapshot_and_answers_the_ready_set() {
+    fn start_writes_the_snapshot_and_runs_what_it_can() {
         let mounts = python_mount();
+        const PARAMETRISED: &str = "input who: Text\n\
+                                    fetch = call(code: 7, by: who)\n\
+                                    done = end()\n\
+                                    fetch -> done<body|>\n";
         let mut doors = Recorder::default()
-            .answering("/skills/37/9", json!({ "steps": PLAN }))
+            .answering("/skills/37/9", json!({ "steps": PARAMETRISED }))
             .answering(
                 "/code/37/7",
                 json!({ "language": "python", "source": "fetch()", "description": "fetch it" }),
@@ -2216,58 +2194,28 @@ mod tests {
         .expect("the door answered");
 
         assert_eq!(value["ok"], true, "{value}");
-        // The engine drove the entry step: the row ran on the mount that serves
-        // its language, and the completion is in the run's log.
+        // The engine drove both steps: the row ran on the mount that serves its language,
+        // and the exit took what the edge delivered.
         let ran = value["ran"].as_array().expect("a trace");
-        assert_eq!(ran.len(), 1, "one step was the engine's to run: {value}");
+        assert_eq!(ran.len(), 2, "the call and the exit: {value}");
         assert_eq!(ran[0]["step"], "fetch");
-        // The exit reads `$.fetch.body` and the script answered `{"ran": true}`:
-        // the step is BLOCKED rather than skipped, which is the whole point of
-        // resolving inputs before dispatching anything.
-        assert_eq!(value["complete"], false);
-        assert!(
-            !value["blocked"].as_array().unwrap().is_empty(),
-            "an input that does not resolve is reported: {value}"
-        );
-        assert!(value["ready"].as_array().unwrap().is_empty());
-
-        // One PUT, to the run's own address, carrying a run document whose
-        // plan identity is the one that was validated.
-        let (url, body) = doors
-            .puts
-            .first()
-            .expect("the snapshot was written rather than posted");
+        assert_eq!(ran[1]["step"], "done");
+        assert_eq!(value["complete"], true, "nothing is left waiting: {value}");
+        // The snapshot names the program it is an instance of, and the skill it came from.
+        let (url, body) = doors.puts.first().expect("the run was written");
         assert!(url.contains("/runs/37/"), "{url}");
-        assert!(body["doc"].as_str().unwrap().contains("\"plan_hash\""));
-        assert!(
-            body["doc"]
-                .as_str()
-                .unwrap()
-                .contains(value["plan_hash"].as_str().unwrap()),
-            "the run records the plan it started from"
-        );
-        let doc = body["doc"].as_str().unwrap();
-        assert!(
-            doc.contains("\"skill:37/9\""),
-            "the run is rooted where it started: {doc}"
-        );
+        let doc = body["doc"].as_str().expect("a document");
+        assert!(doc.contains("\"origin\":\"skill:37/9\""), "{doc}");
+        assert_eq!(value["graph"], value["graph"].as_str().expect("a fingerprint"));
+        assert_eq!(doc.matches("\"journal\"").count(), 1, "{doc}");
     }
 
-    /// A plan that cannot run is refused WITH its problems, and nothing is
-    /// written: a half-started run is a task the model would then have to reason
-    /// its way out of.
+    /// A program that cannot run is refused WHOLE, before a run exists.
     #[test]
     fn start_refuses_a_plan_that_cannot_run_and_writes_nothing() {
         let mounts = python_mount();
-        // Two exits, one of them with an out-edge — `TerminalWithEdges`.
-        let broken = r#"{
-          "schema_version": 1,
-          "steps": [
-            { "id": "a", "kind": "call", "code": 7, "out_edges": [{ "to": "done" }] },
-            { "id": "done", "kind": "end", "out_edges": [{ "to": "a" }] }
-          ]
-        }"#;
-        let mut doors = Recorder::default().answering("/skills/37/9", json!({ "steps": broken }));
+        let mut doors = Recorder::default()
+            .answering("/skills/37/9", json!({ "steps": "a = call(code: 7)\nb = nope()\nzzz -> b<x|>\n" }));
         let value = call(
             &mut doors,
             "start",
@@ -2275,7 +2223,7 @@ mod tests {
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
-        .expect("a refusal is an answer, not a turn failure");
+        .expect("a bad program is an answer");
 
         assert_eq!(value["ok"], false, "{value}");
         assert!(
@@ -2285,31 +2233,21 @@ mod tests {
         assert!(doors.puts.is_empty(), "nothing was written");
     }
 
-
-    /// `advance` appends one completion, writes the run back, and answers the
-    /// next ready set — and a redelivered completion writes nothing twice.
     /// A `send` to the page is not a store's business: it completes here, it POSTs
-    /// nothing, and it resolves the step addresses the edge needs — the plan said
+    /// nothing, and it resolves the step addresses the edge needs — the program said
     /// "the ask is over", not which rows that is.
     #[test]
     fn a_send_to_the_page_completes_here_and_names_the_rows() {
-        const UI_PLAN: &str = r#"{
-            "schema_version": 1,
-            "steps": [
-                { "id": "ask", "kind": "request",
-                  "form": { "fields": [{ "name": "branch", "type": "string" }] },
-                  "out_edges": [{ "to": "close" }] },
-                { "id": "close", "kind": "send", "subject": "ui",
-                  "payload": { "clear": "ask" },
-                  "out_edges": [{ "to": "done" }] },
-                { "id": "done", "kind": "end", "inputs": { "saw": "$.close.clear" } }
-            ]
-        }"#;
+        const UI_PLAN: &str = "ask = request(form: {fields: [{name: \"branch\", type: \"string\"}]})\n\
+                               close = send(subject: \"ui\", payload: {clear: \"ask\"})\n\
+                               done = end()\n\
+                               ask -> close<answer|>\n\
+                               close -> done<saw|>\n";
         let mounts = python_mount();
-        let run = schematic::Run::new(plan_hash(UI_PLAN)).with_origin("skill:37/9");
+        let run_doc = started(UI_PLAN, &mounts);
         let mut doors = Recorder::default()
             .answering("/skills/37/9", json!({ "steps": UI_PLAN }))
-            .answering("/runs/37/", json!({ "doc": schematic::run_to_json(&run), "revision": 1 }));
+            .answering("/runs/37/", json!({ "doc": run_doc, "revision": 1 }));
 
         let value = call(
             &mut doors,
@@ -2330,24 +2268,33 @@ mod tests {
         assert_eq!(ran[0]["subject"], "ui", "{value}");
         assert_eq!(
             ran[0]["clear"],
-            json!([{ "step": "ask", "pass": 0, "attempt": 0 }]),
+            json!([{ "step": "ask" }]),
             "the rows the page must drop, resolved against the log: {value}"
         );
-        // The exit ran too: the clear step completed, so nothing was left waiting.
         assert_eq!(value["complete"], true, "{value}");
     }
 
+    /// `advance` appends one answer, writes the run back, and carries on to whatever the
+    /// answer unblocked — and the journal it stores is the run's whole state.
     #[test]
     fn advance_appends_once_and_answers_the_next_ready_set() {
         let mounts = python_mount();
-        let run_doc = schematic::run_to_json(&schematic::Run::new(plan_hash(PLAN)).with_origin("skill:37/9"));
+        // A program whose exit waits for a person: start parks on the request.
+        const PARKING: &str = "ask = request(form: {fields: [{name: \"body\", type: \"string\"}]})\n\
+                               done = call(code: 7)\n\
+                               ask -> done<body|>\n";
+        let run_doc = started(PARKING, &mounts);
         let mut doors = Recorder::default()
-            .answering("/skills/37/9", json!({ "steps": PLAN }))
+            .answering("/skills/37/9", json!({ "steps": PARKING }))
+            .answering(
+                "/code/37/7",
+                json!({ "language": "python", "source": "fetch()" }),
+            )
             .answering("/runs/37/", json!({ "doc": run_doc, "revision": 1 }));
         let value = call(
             &mut doors,
             "advance",
-            &json!({ "run_id": 5, "step": "fetch", "output": { "body": "hi" } }),
+            &json!({ "run_id": 5, "step": "ask", "output": { "body": "hi" } }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
@@ -2355,48 +2302,42 @@ mod tests {
 
         assert_eq!(value["ok"], true, "{value}");
         assert_eq!(value["written"], true);
-        // The completion unblocked the exit, and the exit RAN: what the engine can do
-        // itself happens inside the same call, so a caller does not loop over `advance`
-        // until the run stops moving.
         assert_eq!(value["complete"], true, "{value}");
-        let ready = value["ready"].as_array().expect("a ready set");
-        assert!(ready.is_empty(), "nothing is left to run: {value}");
         assert_eq!(value["ran"][0]["step"], "done", "the exit ran: {value}");
         let (url, body) = doors.puts.first().expect("the run was written back");
         assert!(url.contains("/runs/37/5"), "{url}");
         assert_eq!(body["rev"], 1, "the write names the revision it read");
-        let stored_doc = body["doc"].as_str().unwrap();
+        let journal = journal_of(body["doc"].as_str().unwrap());
         assert!(
-            stored_doc.contains("\"fetch\""),
-            "the completed step is in the stored document: {stored_doc}"
+            journal.contains("ask"),
+            "the answered step is in the stored journal: {journal}"
         );
     }
 
-    /// A run is an instance of ONE plan: a skill edited after the run started
-    /// refuses the advance instead of re-interpreting the old entries under a
-    /// new definition.
+    /// A run is an instance of ONE program: a skill edited after the run started refuses
+    /// the advance instead of re-interpreting the old run under a new definition.
     #[test]
     fn advance_refuses_a_run_whose_plan_moved() {
         let mounts = python_mount();
-        let run_doc = schematic::run_to_json(&schematic::Run::new("0000000000000000").with_origin("skill:37/9"));
+        // A journal that belongs to a different program than the skill now carries.
+        let run_doc = started("a = call(code: 7)\n", &mounts);
         let mut doors = Recorder::default()
             .answering("/skills/37/9", json!({ "steps": PLAN }))
             .answering("/runs/37/", json!({ "doc": run_doc, "revision": 1 }));
-        let value = call(
+        let error = call(
             &mut doors,
             "advance",
             &json!({ "run_id": 5, "step": "fetch" }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
-        .expect("a stale run is an answer");
-        assert_eq!(value["ok"], false, "{value}");
-        assert_eq!(value["stale"], true);
+        .expect_err("the program moved under the run");
+        assert!(error.contains("another program"), "{error}");
         assert!(doors.puts.is_empty(), "nothing was written");
     }
 
-    /// A skill written before plans existed says so instead of being guessed at:
-    /// an ordered array means "next", a plan means "when the inputs resolve".
+    /// A skill written before programs existed says so instead of being guessed at: an
+    /// ordered array means "next", a program means "when the inputs resolve".
     #[test]
     fn start_refuses_the_old_ordered_list_with_the_migration() {
         let mounts = python_mount();
@@ -2404,21 +2345,24 @@ mod tests {
             "/skills/37/9",
             json!({ "steps": r#"[{"code_id": 4}]"# }),
         );
-        let error = call(
+        let value = call(
             &mut doors,
             "start",
             &json!({ "skill_id": 9 }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
-        .expect_err("an ordered list is not a plan");
-        assert!(error.contains("old ordered list"), "{error}");
-        assert!(doors.puts.is_empty());
+        .expect("the refusal is an answer");
+
+        assert_eq!(value["ok"], false, "{value}");
+        let problems = value["problems"].as_array().expect("problems");
+        assert!(
+            problems.iter().any(|p| p.as_str().unwrap_or_default().contains("PROGRAM")),
+            "the refusal names the migration: {value}"
+        );
+        assert!(doors.puts.is_empty(), "nothing was written");
     }
 
-    /// WHO EXISTS, and WHO SHOULD SEE THIS LINE. The directory answers a name, and the agent
-    /// joins the person it picked — the model decides because it is the one that knows what the
-    /// task is for; `--supervisor` on the CLI only exists to overrule it.
     #[test]
     fn find_member_asks_the_directory_and_supervise_joins_the_person_it_found() {
         let alice = json!({
@@ -2667,30 +2611,29 @@ mod tests {
         let (url, body) = &doors.posts[0];
         assert_eq!(url, "http://mem.test/skills/37");
         let stored = body["steps"].as_str().expect("steps travel as text");
-        assert!(stored.contains("\"out_edges\""), "the plan was stored: {stored}");
+        assert!(stored.contains("call(code: 7"), "the program was stored: {stored}");
 
-        // An ordered list is not a plan.
-        let error = call(
+        // An ordered list is not a program: the refusal names the migration.
+        let value = call(
             &mut doors,
             "create_skill",
             &json!({ "name": "legacy", "content": "old", "steps": [{"code_id": 4}] }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
-        .expect_err("an array is not a plan");
-        assert!(error.contains("old ordered list"), "{error}");
+        .expect("a refusal is an answer");
+        assert_eq!(value["ok"], false, "{value}");
+        assert!(
+            value["problems"][0].as_str().unwrap_or_default().contains("PROGRAM"),
+            "{value}"
+        );
 
-        // A graph that cannot run is refused with its problems and nothing is sent.
+        // A program that cannot run is refused with its problems and nothing is sent.
         let before = doors.posts.len();
         let value = call(
             &mut doors,
             "create_skill",
-            &json!({ "name": "broken", "content": "x", "steps": {
-                "schema_version": 1,
-                "steps": [
-                    { "id": "a", "kind": "call", "code": 7, "out_edges": [{ "to": "z" }] }
-                ]
-            }}),
+            &json!({ "name": "broken", "content": "x", "steps": "a = call(code: 7)\nzzz -> a<code|>\n" }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
@@ -2705,15 +2648,10 @@ mod tests {
     #[test]
     fn a_send_is_delivered_by_subject_or_left_ready() {
         let mounts = python_mount();
-        let delivered = r#"{
-          "schema_version": 1,
-          "steps": [
-            { "id": "tell", "kind": "send", "subject": "memory/fact",
-              "payload": [["alice", "person", {}, "likes", {}, "tea", "drink", {}]],
-              "out_edges": [{ "to": "done" }] },
-            { "id": "done", "kind": "end" }
-          ]
-        }"#;
+        let delivered = "tell = send(subject: \"memory/fact\", \
+                         payload: [[\"alice\", \"person\", {}, \"likes\", {}, \"tea\", \"drink\", {}]])\n\
+                         done = end()\n\
+                         tell -> done<saw|>\n";
         let mut doors = Recorder::default()
             .answering("/skills/37/9", json!({ "steps": delivered }))
             .answering("/memories/37", json!({ "landed": 1 }));
@@ -2735,15 +2673,11 @@ mod tests {
         assert_eq!(ingest.1[0][0], "alice", "the payload was the body");
         assert_eq!(value["complete"], true, "the path closed: {value}");
 
-        // A subject with no deliverer: the step stays ready, nothing is posted.
-        let undelivered = r#"{
-          "schema_version": 1,
-          "steps": [
-            { "id": "tell", "kind": "send", "subject": "mail/out", "payload": {"x": 1},
-              "out_edges": [{ "to": "done" }] },
-            { "id": "done", "kind": "end" }
-          ]
-        }"#;
+        // A subject with no deliverer: a FAILURE VALUE where the step was, never a
+        // message that vanished (ADR-0003 §3) — the program's edges decide what next.
+        let undelivered = "tell = send(subject: \"mail/out\", payload: {x: 1})\n\
+                           done = end()\n\
+                           tell -> done<saw|>\n";
         let mut doors = Recorder::default().answering("/skills/37/9", json!({ "steps": undelivered }));
         let value = call(
             &mut doors,
@@ -2759,9 +2693,13 @@ mod tests {
             doors.posts
         );
         assert_eq!(value["ok"], true, "{value}");
-        let ready = value["ready"].as_array().unwrap_or_else(|| panic!("{value}"));
-        assert_eq!(ready.len(), 1, "the send is parked, not dropped: {value}");
-        assert_eq!(ready[0]["step"], "tell");
+        let ran = value["ran"].as_array().expect("a trace");
+        assert_eq!(ran[0]["step"], "tell", "{value}");
+        assert_eq!(ran[0]["failed"], true, "the send is refused where it is seen: {value}");
+        assert!(
+            ran[0]["reason"].as_str().unwrap().contains("mail/out"),
+            "and the reason names the subject: {value}"
+        );
     }
 
     /// A `request` is what a run waits on a person for: `start` answers it with the
@@ -2770,17 +2708,10 @@ mod tests {
     #[test]
     fn a_request_step_is_answered_as_a_form_and_an_address() {
         let mounts = python_mount();
-        let plan = r#"{
-          "schema_version": 1,
-          "steps": [
-            { "id": "ask", "kind": "request",
-              "form": { "title": "Pick a branch",
-                        "fields": [ { "name": "branch", "type": "choice",
-                                      "options": ["retry", "fine"], "title": "Next" } ] },
-              "out_edges": [{ "to": "done", "when": "retry" }, { "to": "done", "when": "*" }] },
-            { "id": "done", "kind": "end" }
-          ]
-        }"#;
+        let plan = "ask = request(form: {title: \"Pick a branch\", \
+                    fields: [{name: \"branch\", type: \"choice\"}]})\n\
+                    done = end()\n\
+                    ask -> done<answer|>\n";
         let mut doors = Recorder::default().answering("/skills/37/9", json!({ "steps": plan }));
         let value = call(
             &mut doors,
@@ -2795,8 +2726,6 @@ mod tests {
         let waiting = value["requests"].as_array().expect("a waiting set");
         assert_eq!(waiting.len(), 1, "{value}");
         assert_eq!(waiting[0]["step"], "ask");
-        assert_eq!(waiting[0]["pass"], 0);
-        assert_eq!(waiting[0]["attempt"], 0);
         assert_eq!(waiting[0]["form"]["fields"][0]["name"], "branch");
         assert_eq!(waiting[0]["form"]["title"], "Pick a branch");
         assert_eq!(value["complete"], false, "nothing ran: a person has to answer");
@@ -2826,7 +2755,6 @@ mod tests {
 
         assert_eq!(value["ok"], true, "{value}");
         let ran = value["ran"].as_array().expect("a trace");
-        assert_eq!(ran.len(), 1, "{value}");
         assert_eq!(ran[0]["failed"], true, "the trace names the failure");
         assert!(
             ran[0]["reason"].as_str().unwrap().contains("did not answer"),
@@ -2835,9 +2763,8 @@ mod tests {
         // Written anyway: the snapshot is the one thing a failure must not lose.
         let (url, body) = doors.0.puts.first().expect("the run was written");
         assert!(url.contains("/runs/37/"), "{url}");
-        let doc = body["doc"].as_str().unwrap();
-        assert!(doc.contains("\"failed\""), "the failure is in the log: {doc}");
-        assert!(doc.contains("did not answer"), "and so is its reason: {doc}");
+        let journal = journal_of(body["doc"].as_str().unwrap());
+        assert!(journal.contains("did not answer"), "the failure is in the log: {journal}");
     }
 
     /// Two runs started in the same millisecond are two runs: the id is pushed
@@ -2857,22 +2784,25 @@ mod tests {
     #[test]
     fn advance_retries_a_write_the_store_refused() {
         let mounts = python_mount();
-        let run_doc = schematic::run_to_json(&schematic::Run::new(plan_hash(PLAN)).with_origin("skill:37/9"));
+        const PARKING: &str = "ask = request(form: {fields: [{name: \"body\", type: \"string\"}]})\n\
+                               done = call(code: 7)\n\
+                               ask -> done<body|>\n";
+        let run_doc = started(PARKING, &mounts);
         let mut doors = Recorder::default()
-            .answering("/skills/37/9", json!({ "steps": PLAN }))
+            .answering("/skills/37/9", json!({ "steps": PARKING }))
             .answering("/runs/37/", json!({ "doc": run_doc, "revision": 1 }))
             .losing_writes(1);
         let value = call(
             &mut doors,
             "advance",
-            &json!({ "run_id": 5, "step": "fetch", "output": { "body": "hi" } }),
+            &json!({ "run_id": 5, "step": "ask", "output": { "body": "hi" } }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
         .expect("the door answered");
 
         assert_eq!(value["ok"], true, "{value}");
-        assert_eq!(value["written"], true, "the completion landed on the retry");
+        assert_eq!(value["written"], true, "the answer landed on the retry");
         assert_eq!(doors.puts.len(), 2, "one refused write, one taken");
     }
 
@@ -2882,17 +2812,17 @@ mod tests {
     #[test]
     fn advance_finds_its_skill_in_the_run_it_reads() {
         let mounts = python_mount();
-        let rooted = schematic::Run::new(plan_hash(PLAN)).with_origin("skill:37/9");
+        const PARKING: &str = "ask = request(form: {fields: [{name: \"body\", type: \"string\"}]})\n\
+                               done = call(code: 7)\n\
+                               ask -> done<body|>\n";
+        let run_doc = started(PARKING, &mounts);
         let mut doors = Recorder::default()
-            .answering("/skills/37/9", json!({ "steps": PLAN }))
-            .answering(
-                "/runs/37/",
-                json!({ "doc": schematic::run_to_json(&rooted), "revision": 1 }),
-            );
+            .answering("/skills/37/9", json!({ "steps": PARKING }))
+            .answering("/runs/37/", json!({ "doc": run_doc, "revision": 1 }));
         let value = call(
             &mut doors,
             "advance",
-            &json!({ "run_id": 5, "step": "fetch", "output": { "body": "hi" } }),
+            &json!({ "run_id": 5, "step": "ask", "output": { "body": "hi" } }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
@@ -2905,15 +2835,14 @@ mod tests {
         );
 
         // A run with no origin, and no skill in the args: an answer, not a guess.
-        let bare = schematic::Run::new(plan_hash(PLAN));
         let mut doors = Recorder::default().answering(
             "/runs/37/",
-            json!({ "doc": schematic::run_to_json(&bare), "revision": 1 }),
+            json!({ "doc": json!({ "journal": "" }).to_string(), "revision": 1 }),
         );
         let error = call(
             &mut doors,
             "advance",
-            &json!({ "run_id": 5, "step": "fetch" }),
+            &json!({ "run_id": 5, "step": "ask" }),
             &world(&mounts, "s-1"),
             &mut Vec::new(),
         )
@@ -3042,14 +2971,7 @@ mod tests {
                 "name": "list-github-issues",
                 "title": "List issues",
                 "content": "Lists the open issues of a repository.",
-                "steps": {
-                    "schema_version": 1,
-                    "steps": [
-                        { "id": "fetch", "kind": "call", "code": 4,
-                          "out_edges": [{ "to": "done" }] },
-                        { "id": "done", "kind": "end" }
-                    ]
-                },
+                "steps": "fetch = call(code: 4)\ndone = end()\nfetch -> done<body|>\n",
                 "preconditions": ["the repo is cloned"],
             }),
             &world,
@@ -3061,9 +2983,9 @@ mod tests {
         let (url, body) = &doors.posts[0];
         assert_eq!(url, "http://mem.test/skills/37", "the scope is the deployment's");
         assert_eq!(body["name"], "list-github-issues");
-        let stored = body["steps"].as_str().expect("the plan travels as text");
+        let stored = body["steps"].as_str().expect("the program travels as text");
         assert!(
-            stored.contains("\"out_edges\""),
+            stored.contains("call(code: 4)"),
             "the step graph travels as the JSON TEXT k10r stores (it parses nothing): {stored}"
         );
         assert_eq!(body["preconditions"], r#"["the repo is cloned"]"#);

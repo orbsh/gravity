@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0021-a-plan-is-a-score-program.md) (primary) · [中文](0021-a-plan-is-a-score-program.zh-CN.md)
 
-**Status:** Accepted (2026-12-07). Not landed yet: `schematic` is still in `Cargo.toml` and still folds the plan; the cut is named in §5.
+**Status:** Accepted and landed (2026-12-07): `schematic` is out of `Cargo.toml`, `tools.rs` folds through `crates/booth/src/plan.rs`, and a run's document is its origin, its journal and the rows it has shown.
 
 ## Context
 
@@ -49,15 +49,20 @@ Three consequences worth stating before the code moves:
 - **不给 `call`/`send`/`request` 定一个算子表条目.** They are a host layer, not language operators: the language does not know what a code row is, and `needs` already reports what a program asks of its host.
 - **不把 booth 的 ctx 变成 `Send`.** The drive answers steps itself (`claim` + `submit_values`) instead of putting the door behind a `Methods` layer, because the door is the turn's, on the turn's thread.
 
-## 落地（未开始）
+## 落地（2026-12-07）
 
-Not landed. The order the cut happens in, so that each step builds on green:
+Landed as the order below, each step on a green tree:
 
-1. gravity depends on `score-core` + `score-lang`; `schematic` stays for one commit (nothing else changes).
-2. `crates/booth/src/plan.rs`: the host loop — `Instance::claim`, one arm per op (`call` → a one-op job at the door, `send` → the emit, `request` → `Pending`), `submit_values`, journal in and out. Tests: a two-step program where the second step reads the first's output (the thing schematic could not do), and a park/resume.
-3. `start` / `advance` in `tools.rs` re-pointed at it; the run document becomes a journal; `plan_hash` reads the graph fingerprint.
-4. `schematic` leaves `Cargo.toml`; the tests that pinned the fold's JSON go with it.
-5. The venue smoke runs a skill declared as a program, and the page's answer half hands a parked run back (ADR-0019 §4).
+1. `crates/booth/src/plan.rs` — the host loop: `claim`, one `Host` call per phase (the round's calls as ONE batch, ADR-0019 §2), `submit_values`, journal in and out. `start` and `resume` are its two doors, and `resume` takes answers by NODE — the token is the engine's and the booth resolves it from the journal's parks, which is what makes an answer from a page that never saw the start an ordinary case.
+2. `tools.rs` — `PlanHost` answers `call` with a job at the door, `send` with the subject's door, `request` with a park, `end` with the run's result; `drive`/`ready`/`advance`/`plan_hash` are gone. A run's document is `{origin, journal (base64), rows}`: the journal is the state, and `rows` is the bookmark list a page's `clear` needs (the steps this run has drawn a row for — the journal holds the same history, but only through the engine).
+3. `turn.rs` — a form's address is `{run}/{step}` and the answer travels as `{run_id, step, output}`; passes and attempts are gone from the wire, the trace and the frame ids.
+4. `schematic` left `Cargo.toml`.
+5. Two score-side rules had to land with it, both the same sentence the language already said: **an operation the language does not own takes its ports from the text** — the ones its arguments name and the ones an EDGE names (`a -> b<n|>`). Before this, the reader refused the edge, the run never counted the port, and the validator reported "no input port"; now all three agree with `Methods`' own rule that the language asks no existence question.
+
+Two behaviours changed with the fold, and both are the program's gain:
+
+- **A `send` with no door is a failure VALUE, not a stuck step.** The old fold left the step ready forever, which made a message nobody can deliver invisible; a program reads `{failed, reason}` and its own edges decide (ADR-0003 §3).
+- **A step fires once.** There are no passes and no attempts, so a row, an answer and a retry are addressed by `{run}/{step}`. A second delivery of the same answer is not a second completion.
 
 ## 相关记录
 

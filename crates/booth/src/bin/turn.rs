@@ -393,17 +393,15 @@ fn ui_frames(run_id: u64, ran: &[Value]) -> Vec<Value> {
             continue;
         };
         for address in addresses {
-            let (Some(step), Some(pass), Some(attempt)) = (
-                address.get("step").and_then(Value::as_str),
-                address.get("pass").and_then(Value::as_u64),
-                address.get("attempt").and_then(Value::as_u64),
-            ) else {
+            let Some(step) = address.get("step").and_then(Value::as_str) else {
                 continue;
             };
+            // A program has no passes and no attempts (ADR-0021): a step fires once and
+            // the row it drew is addressed by the run and the node.
             frames.push(json!({
                 "action": "remove",
                 "slot": MESSAGES_SLOT,
-                "id": format!("{run_id}/{step}/{pass}/{attempt}"),
+                "id": format!("{run_id}/{step}"),
             }));
         }
     }
@@ -511,9 +509,7 @@ fn request_forms(awaiting: &Value) -> Vec<Value> {
         .iter()
         .map(|request| {
             let step = request.get("step").and_then(Value::as_str).unwrap_or("");
-            let pass = request.get("pass").and_then(Value::as_u64).unwrap_or(0);
-            let attempt = request.get("attempt").and_then(Value::as_u64).unwrap_or(0);
-            let address = format!("{run_id}/{step}/{pass}/{attempt}");
+            let address = format!("{run_id}/{step}");
             let form = request.get("form").cloned().unwrap_or(Value::Null);
             let mut children = Vec::new();
             let empty_fields = Vec::new();
@@ -2684,7 +2680,7 @@ fn answer(ctx: &mut Ctx, envelope: &Value) -> anyhow::Result<Value> {
         .and_then(Value::as_str)
         .or_else(|| envelope.get("id").and_then(Value::as_str))
         .context("answer: neither the envelope nor the payload names the step — a form's id IS its address")?;
-    let (run_id, step, pass, attempt) = parse_address(address)?;
+    let (run_id, step) = parse_address(address)?;
     // WHAT THE PERSON SAID, as values. A bundle uplink's payload is the packed object itself
     // (`{tag: value}` — fluxen ADR 0032 §5, no per-field wrapper), which is exactly what a plan
     // reads (`$.ask.side`). The unwrap stays for a sender that still wraps one field in `{data}`;
@@ -2714,8 +2710,6 @@ fn answer(ctx: &mut Ctx, envelope: &Value) -> anyhow::Result<Value> {
             &json!({
                 "run_id": run_id,
                 "step": step,
-                "pass": pass,
-                "attempt": attempt,
                 "output": output,
             }),
             &world,
@@ -2760,18 +2754,16 @@ fn answer(ctx: &mut Ctx, envelope: &Value) -> anyhow::Result<Value> {
     Ok(json!({ "done": true, "written": value.get("written") }))
 }
 
-/// `<run>/<step>/<pass>/<attempt>` — the address a form's `id` carries.
-fn parse_address(address: &str) -> anyhow::Result<(u64, String, u32, u32)> {
-    let mut parts = address.rsplitn(4, '/');
-    let attempt = parts.next().context("answer: no attempt in the address")?;
-    let pass = parts.next().context("answer: no pass in the address")?;
-    let step = parts.next().context("answer: no step in the address")?;
-    let run_id = parts.next().context("answer: no run in the address")?;
+/// `<run>/<step>` — the address a form's `id` carries. A program's step fires once, so
+/// the run and the node are the whole address (ADR-0021); the token that answers it is
+/// the engine's and stays behind the booth.
+fn parse_address(address: &str) -> anyhow::Result<(u64, String)> {
+    let (run_id, step) = address
+        .split_once('/')
+        .with_context(|| format!("answer: the address is `<run>/<step>`, got {address:?}"))?;
     Ok((
         run_id.parse().context("answer: the run id is not a number")?,
         step.to_string(),
-        pass.parse().context("answer: the pass is not a number")?,
-        attempt.parse().context("answer: the attempt is not a number")?,
     ))
 }
 
@@ -4339,7 +4331,7 @@ mod tests {
         assert_eq!(frame["slot"], MESSAGES_SLOT, "the form is a message, not a region");
         let bundle = &frame["data"];
         assert_eq!(bundle["type"], "bundle", "accrete's own bundle, not a form");
-        assert_eq!(bundle["id"], "17/ask/0/0", "the address the answer comes back on");
+        assert_eq!(bundle["id"], "17/ask", "the address the answer comes back on");
         assert_eq!(bundle["attrs"]["selector"], "assistant");
         // WHEN it leaves, and it is the button it drew: a bundle that declared only `enter`
         // would not draw a button at all.
@@ -4392,8 +4384,8 @@ mod tests {
         assert_eq!(button["source"]["default"], "Send", "a label, not a type");
         assert_eq!(button["attrs"]["oneshot"], true);
 
-        assert_eq!(parse_address("17/ask/0/0").unwrap(), (17, "ask".into(), 0, 0));
-        assert!(parse_address("17/ask").is_err(), "an address is four parts");
+        assert_eq!(parse_address("17/ask").unwrap(), (17, "ask".into()));
+        assert!(parse_address("17").is_err(), "an address is the run AND the step");
     }
 
     /// The composer: one tagged field, an exit on the bundle, and BOTH timings — the wire shape
@@ -4734,20 +4726,20 @@ mod tests {
     fn a_clear_send_becomes_a_removal_in_the_stream() {
         let ran = vec![json!({
             "step": "close", "subject": "ui",
-            "clear": [{ "step": "ask", "pass": 0, "attempt": 0 }],
+            "clear": [{ "step": "ask" }],
         })];
         assert_eq!(
             ui_frames(9, &ran),
-            vec![json!({ "action": "remove", "slot": MESSAGES_SLOT, "id": "9/ask/0/0" })]
+            vec![json!({ "action": "remove", "slot": MESSAGES_SLOT, "id": "9/ask" })]
         );
         // `start` answers the run id; `advance` was handed it. Both compose the same ids.
         assert_eq!(
             page_updates(
                 &json!({ "run_id": 4, "ran": [{ "subject": "ui",
-                        "clear": [{ "step": "ask", "pass": 1, "attempt": 0 }] }] }),
+                        "clear": [{ "step": "ask" }] }] }),
                 &json!({})
             ),
-            vec![json!({ "action": "remove", "slot": MESSAGES_SLOT, "id": "4/ask/1/0" })]
+            vec![json!({ "action": "remove", "slot": MESSAGES_SLOT, "id": "4/ask" })]
         );
         assert_eq!(
             page_updates(
@@ -4755,7 +4747,7 @@ mod tests {
                         "clear": [{ "step": "ask", "pass": 0, "attempt": 0 }] }] }),
                 &json!({ "run_id": 6 })
             ),
-            vec![json!({ "action": "remove", "slot": MESSAGES_SLOT, "id": "6/ask/0/0" })]
+            vec![json!({ "action": "remove", "slot": MESSAGES_SLOT, "id": "6/ask" })]
         );
         // A send to a store subject says nothing to the page.
         assert!(page_updates(

@@ -412,7 +412,7 @@ fi
 
 curl -sf -X POST "http://127.0.0.1:$MEM_PORT/skills/37" \
     -H 'content-type: application/json' \
-    -d '{"name":"github-issues","title":"issues","content":"Lists the open issues of a GitHub repository.","steps":"[{\"code_id\":1}]"}' \
+    -d '{"name":"github-issues","title":"issues","content":"Lists the open issues of a GitHub repository.","steps":"fetch = call(code: 1)\ndone = end()\nfetch -> done<body|>\n"}' \
     >"$ROOT/skill.json" || fail "declaring a skill failed"
 grep -q '"created":true' "$ROOT/skill.json" || fail "the skill was not created: $(cat "$ROOT/skill.json")"
 echo "ok: a skill is declared for the resolver to find"

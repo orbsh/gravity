@@ -2,7 +2,7 @@
 
 > **语言：** [English](0021-a-plan-is-a-score-program.md)（主）· [中文](0021-a-plan-is-a-score-program.zh-CN.md)
 
-**状态：** 已接受（2026-12-07）。尚未落地：`schematic` 仍在 `Cargo.toml` 里、仍在折叠计划；切分顺序写在 §5。
+**状态：** 已接受并落地（2026-12-07）：`schematic` 已离开 `Cargo.toml`，`tools.rs` 经 `crates/booth/src/plan.rs` 折叠，一次运行的文档是它的来源、它的 journal 和它已经画过的行。
 
 ## 背景
 
@@ -49,15 +49,20 @@ score 不是「碰巧长得像这个折叠」的库，它就是那个折叠在�
 - **不给 `call`/`send`/`request` 定算子表条目。** 它们是宿主层，不是语言算子：语言不知道码行是什么，而 `needs` 本来就会报出一段程序向宿主问什么。
 - **不把 booth 的 ctx 变成 `Send`。** 驱动自己作答（`claim` + `submit_values`），而不是把门塞进一层 `Methods` 里，因为门是这一轮的、在这一轮的线程上。
 
-## 落地（未开始）
+## 落地（2026-12-07）
 
-尚未落地。切分顺序如下，让每一步都建在绿的基础上：
+按下面的顺序落地，每一步都建在绿的树上：
 
-1. gravity 依赖 `score-core` + `score-lang`；`schematic` 再留一个提交（其余不动）。
-2. `crates/booth/src/plan.rs`：宿主循环——`Instance::claim`，每个 op 一支（`call` → 门上的单 op job，`send` → emit，`request` → `Pending`），`submit_values`，journal 进出。测试：一段两步程序，第二步读第一步的输出（schematic 做不到的那件事），以及一次挂起/续跑。
-3. `tools.rs` 的 `start` / `advance` 改指它；运行文档变成 journal；`plan_hash` 读图指纹。
-4. `schematic` 离开 `Cargo.toml`；钉住折叠 JSON 形态的测试随它一起走。
-5. venue smoke 跑一个声明为程序的 skill，页面那半把挂起的一次运行交回来（ADR-0019 §4）。
+1. `crates/booth/src/plan.rs` —— 宿主循环：`claim`、每相一次 `Host` 调用（一相的调用作为**一个**批次，ADR-0019 §2）、`submit_values`，journal 进出。`start` 与 `resume` 是它的两道门，而 `resume` 按**节点**收答案 —— token 是引擎的，booth 从 journal 的 park 里解出来，这正是「一个没见过起点的页面也能作答」成为寻常情形的原因。
+2. `tools.rs` —— `PlanHost` 用门上的 job 回答 `call`、用 subject 对应的门回答 `send`、用挂起回答 `request`、用运行的结果回答 `end`；`drive`/`ready`/`advance`/`plan_hash` 都不在了。一次运行的文档是 `{origin, journal(base64), rows}`：journal 是状态，`rows` 是页面 `clear` 需要的那份书签（这次运行画过行的步骤 —— journal 里有同一段历史，但只经引擎可读）。
+3. `turn.rs` —— 表单的地址是 `{run}/{step}`，答案以 `{run_id, step, output}` 出行；pass 与 attempt 从线上、从 trace、从帧 id 里全部消失。
+4. `schematic` 离开 `Cargo.toml`。
+5. 另有两条 score 侧的规则必须同批落地，而它们是语言早就说过的那句话：**语言不拥有的操作，端口从文本里来** —— 实参命名的端口，加上**边**命名的端口（`a -> b<n|>`）。在这之前，reader 拒绝那条边、run 从不把这个端口算进去、validator 报「没有这个输入端口」；现在三处与 `Methods` 自己的规则一致：语言不问存在。
+
+有两处行为随折叠变了，两处都是程序的收益：
+
+- **没有人投递的 `send` 是一个失败的值，不是一个卡住的步骤。** 旧折叠让该步骤永远 ready，等于让一条谁也送不到的消息隐身；程序读到 `{failed, reason}`，由它自己的边决定怎么办（ADR-0003 §3）。
+- **一个步骤只发火一次。** 没有 pass、没有 attempt，所以一行、一个答案、一次重投都以 `{run}/{step}` 为地址；同一个答案第二次到达不是第二次完成。
 
 ## 相关记录
 

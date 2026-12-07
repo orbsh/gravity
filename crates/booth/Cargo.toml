@@ -11,10 +11,9 @@ path = "src/bin/turn.rs"
 [dependencies]
 # The run engine (ADR-0021): a skill's plan is a score program, and a run of it is a
 # score journal. The language owns the graph, the fold and the log, so nothing here
-# re-implements "what is ready". `schematic` is on its way out in the same ADR.
+# re-implements "what is ready" — and the old fold (`schematic`) is gone with it.
 score-core = { git = "https://github.com/orbsh/score", branch = "main" }
 score-lang = { git = "https://github.com/orbsh/score", branch = "main" }
-schematic = { git = "https://github.com/orbsh/schematic", branch = "main" }
 aura-booth = { git = "https://github.com/orbsh/aura", branch = "main" }
 aura-engine = { git = "https://github.com/orbsh/aura", branch = "main", default-features = false }
 gravity-core = { path = "../core" }
@@ -27,10 +26,16 @@ serde.workspace = true
 serde_json.workspace = true
 ciborium.workspace = true
 ureq = { version = "2", features = ["json"] }
+# A run's journal is binary and k10r's run column is text: base64 is the one place the
+# two meet (ADR-0021).
+base64 = "0.22"
 
 [dev-dependencies]
 tempfile.workspace = true
 ureq = { version = "2", features = ["json"] }
+# A run's journal is binary and k10r's run column is text: base64 is the one place the
+# two meet (ADR-0021).
+base64 = "0.22"
 mem-core = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
 mem-server = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
 axum = "0.8"
