@@ -948,6 +948,106 @@ struct Turn<'a> {
     recipe: Recipe,
 }
 
+/// The answer to a wait, and the row that made the wait.
+///
+/// A parked turn leaves exactly one row that says it stopped (ADR-0019): the parked value the
+/// carrier handed out, the call it belongs to, that round's `tool_calls` verbatim, and the turn
+/// they belong to. That row is the whole resume state, so an answer resolves through it rather
+/// than through anything a caller repeats.
+struct Resume {
+    turn_id: u64,
+    /// What the carrier could not finish, and what the person said — both come back from the page,
+    /// because the run's own state left with the journal and nothing here kept a copy.
+    journal: String,
+    answers: Value,
+    /// The round's calls, carried again as the assistant message this pass continues from.
+    calls: Value,
+    tool_call_id: String,
+}
+
+/// Resolve `args.resume` against the store's own history.
+///
+/// The payload names the turn (`turn`: `{channel}:{turn}`) and carries the journal plus answers.
+/// Everything else — which call stopped, and what the model asked for in that round — is read
+/// back from the waiting row, so a page cannot resume onto a call that never parked.
+fn resume_of(args: &Value, store_url: &str, channel: u64) -> anyhow::Result<Option<Resume>> {
+    let Some(resume) = args.get("resume").filter(|value| value.is_object()) else {
+        return Ok(None);
+    };
+    let named = resume
+        .get("turn")
+        .and_then(Value::as_str)
+        .context("turn: a resume names the turn it continues (`resume.turn`: \"{channel}:{turn}\")")?;
+    let (channel_text, turn_text) = named
+        .split_once(':')
+        .with_context(|| format!("turn: `{named}` is not `<channel>:<turn>`"))?;
+    let named_channel: u64 = channel_text
+        .parse()
+        .with_context(|| format!("turn: `{named}` is not `<channel>:<turn>`"))?;
+    let turn_id: u64 = turn_text
+        .parse()
+        .with_context(|| format!("turn: `{named}` is not `<channel>:<turn>`"))?;
+    anyhow::ensure!(
+        named_channel == channel,
+        "turn: `{named}` belongs to channel {named_channel}, but this turn speaks on {channel}"
+    );
+    let journal = resume
+        .get("journal")
+        .and_then(Value::as_str)
+        .context("turn: a resume carries the journal the wait left (`resume.journal`)")?
+        .to_string();
+    let answers = resume
+        .get("answers")
+        .cloned()
+        .context("turn: a resume carries the person's answers (`resume.answers`)")?;
+
+    let url = format!("{store_url}/channels/{channel}/messages");
+    let resp = ureq::get(&url)
+        .call()
+        .context("turn: resuming could not read the channel")?;
+    let rows: Vec<Value> =
+        serde_json::from_reader(resp.into_reader()).context("turn: bad channel history")?;
+    for row in rows.iter().rev() {
+        if row
+            .get("key")
+            .and_then(|key| key.get("turn_id"))
+            .and_then(Value::as_u64)
+            != Some(turn_id)
+        {
+            continue;
+        }
+        let Some(content) = row.get("content").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(note) = serde_json::from_str::<Value>(content) else {
+            continue;
+        };
+        if note.get("waiting").is_none() {
+            continue;
+        }
+        let calls = note
+            .get("calls")
+            .cloned()
+            .context("turn: the waiting row has no `calls` — it cannot be resumed")?;
+        let tool_call_id = note
+            .get("tool_call_id")
+            .and_then(Value::as_str)
+            .context("turn: the waiting row names no call")?
+            .to_string();
+        return Ok(Some(Resume {
+            turn_id,
+            journal,
+            answers,
+            calls,
+            tool_call_id,
+        }));
+    }
+    anyhow::bail!(
+        "turn: turn {} on channel {channel} is not waiting — there is nothing to resume",
+        turn_id
+    )
+}
+
 fn turn(
     ctx: &mut Ctx,
     args: &Value,
@@ -1041,8 +1141,17 @@ fn turn(
         speaker_name.as_deref(),
         speaker_role,
     )?;
-    let user_message = text_field(args, "user_message")
-        .context("turn: missing `user_message`")?;
+    // A resumed turn has no new message: the person's words were the FIRST pass's, and what this
+    // pass adds to the transcript is the tool's answer.
+    // A RESUME CONTINUES A TURN THAT STOPPED (ADR-0019): the person answered a step, and the answer
+    // is owed by the turn that stopped — not by a new one carrying words they never said. Parsed
+    // before anything is written, so a resume that cannot name its turn costs nothing.
+    let resume = resume_of(args, &store_url, channel_id)?;
+    let user_message = match (text_field(args, "user_message"), &resume) {
+        (Some(text), _) => text,
+        (None, Some(_)) => String::new(),
+        (None, None) => anyhow::bail!("turn: missing `user_message`"),
+    };
     let mut turn = Turn {
         args,
         // Filled in below, the moment the store mints one: a turn that never opens its
@@ -1056,6 +1165,10 @@ fn turn(
         recipe,
     };
     let out = out_of(args)?;
+    // A mount table and a residency key belong to the DEPLOYMENT and the CONVERSATION, not to a
+    // round. The resumed pass never runs a round of its own, and it needs both.
+    let mounts = mounts_of_settings(&settings, args);
+    let session = format!("channel-{channel_id}-member-{}", turn.member_id);
 
     // 1. The session projection (mem-server's SessionDto shape). The head's
     // representation is the deployment's choice, and `struct` is refused
@@ -1136,7 +1249,12 @@ fn turn(
     // The prefix the compression side branch summarizes: head + summary +
     // history, WITHOUT this turn's new message (the span k10r proposed to
     // cover ends before it).
-    messages.push(json!({ "role": "user", "content": user_message }));
+    // On a resume the transcript ends on the TOOL's answer instead (pushed with the dispatch
+    // below): the person said what they had to say on the first pass, and repeating it would put
+    // words in their mouth.
+    if resume.is_none() {
+        messages.push(json!({ "role": "user", "content": user_message }));
+    }
 
     // 3. The tail branches (Phase 3): k10r's verdict rode the projection, so
     // each operation here produces its product concurrently with the answer and
@@ -1147,13 +1265,17 @@ fn turn(
     // Whether the store asked for a compression is read ONCE: the branch and the wake below hang
     // off the same answer, and asking twice is how two decisions become one bug.
     let compress_wanted = wants_compress(&view);
-    start_tails(&turn, &view, &branch_prefix, &keys, &mut tails, ctx.cancel());
+    if resume.is_none() {
+        start_tails(&turn, &view, &branch_prefix, &keys, &mut tails, ctx.cancel());
+    }
     // ARM THE WAKE (ADR-0016 §5): this entry no longer waits for the branch, so a branch that dies
     // is noticed by nobody — and the span it was opening stays open until somebody reads again. The
     // wake is armed however the branch ends, because it is a QUESTION: finding nothing left to do
     // costs one projection read, and guessing that the branch will finish is what left the span
     // open in the first place.
-    if compress_wanted {
+    // The side branch summarizes a span that ENDS before the person's new message. A resumed turn
+    // has no new message, so there is no span for it to cover and nothing to arm a wake for.
+    if compress_wanted && resume.is_none() {
         arm_wake(ctx, turn.channel_id, &turn.member_id);
     }
 
@@ -1172,40 +1294,124 @@ fn turn(
     // that dies, therefore leaves a working set a resumed turn can read back —
     // and a turn still running is OPEN, so no one else's projection sees it.
     // The question OPENS the turn: one write, and the store's answer names the id.
-    let (mut log, question) = TurnLog::open(
-        &turn.store_url,
-        channel_id,
-        &user_message,
-        Role::User,
-        Kind::Text,
-        &turn.member_id,
-    )?;
+    let (mut log, opened_rows) = match &resume {
+        // The SAME turn, continued: nothing is written, and the rows the first pass left are the
+        // ones this pass will keep (k10r ADR-0024 §9).
+        Some(resume) => {
+            let log = TurnLog::reopen(
+                &turn.store_url,
+                channel_id,
+                resume.turn_id,
+                &turn.member_id,
+            )?;
+            let rows = log.rows.clone();
+            (log, rows)
+        }
+        None => {
+            let (log, question) = TurnLog::open(
+                &turn.store_url,
+                channel_id,
+                &user_message,
+                Role::User,
+                Kind::Text,
+                &turn.member_id,
+            )?;
+            (log, vec![question])
+        }
+    };
     // The turn's identity on the wire is the log key's first two segments: an id is
     // minted PER CHANNEL, so a bare number names a different conversation's turn in
     // every channel and two of them in flight at one device would still collide.
     turn.id = format!("{channel_id}:{}", log.turn_id);
     *minted.borrow_mut() = Some(turn.id.clone());
+    // A RESUMED turn says nothing to the page about opening: it is the same turn, the page holds
+    // its id and has drawn its question — what it is waiting for now is the rest of the answer.
     // The receipt: the id exists now, and whoever sent the message needs it BEFORE
     // the first delta to key that message to its answer.
-    emit(
-        ctx,
-        OPENED_EVENT,
-        to(user, device),
-        Some(&turn.id),
-        json!({ "turn": turn.id }),
-    )?;
-    // And the stage: the person's message, the region its answer will fill, and the
-    // bubble that reads it. The question is in `args` from the start, so a renderer that
-    // knows nothing but operations can draw the send immediately.
-    if matches!(out, Out::View) {
-        let ask = text_field(turn.args, "user_message");
-        let frames = frames_open(&turn.id, ask.as_deref());
-        if !frames.is_empty() {
-            emit(ctx, UI_EVENT, to(user, device), Some(&turn.id), json!(frames))?;
+    if resume.is_none() {
+        emit(
+            ctx,
+            OPENED_EVENT,
+            to(user, device),
+            Some(&turn.id),
+            json!({ "turn": turn.id }),
+        )?;
+        // And the stage: the person's message, the region its answer will fill, and the
+        // bubble that reads it. The question is in `args` from the start, so a renderer that
+        // knows nothing but operations can draw the send immediately.
+        if matches!(out, Out::View) {
+            let ask = text_field(turn.args, "user_message");
+            let frames = frames_open(&turn.id, ask.as_deref());
+            if !frames.is_empty() {
+                emit(ctx, UI_EVENT, to(user, device), Some(&turn.id), json!(frames))?;
+            }
         }
     }
     // The rows of the calls that SUCCEEDED, in order: the keep set's middle.
     let mut call_rows: Vec<(u64, u16)> = Vec::new();
+    // THE ANSWER GOES BACK TO THE CALL THAT PARKED (ADR-0019). The run is not coming back to this
+    // room — its realm died with the job — so the same step is called again with the journal and
+    // the person's answers, and its return value is the result the model was missing. The round's
+    // assistant message is carried again verbatim (the row kept it for exactly this), and ONE tool
+    // answer follows it: the park ended that round, so the model never saw the others.
+    if let Some(resume) = &resume {
+        let call = gravity_core::tool::parse_tool_calls(&json!({ "tool_calls": resume.calls }))
+            .context("turn: the parked round's `tool_calls` are malformed")?
+            .into_iter()
+            .find(|call| call.id == resume.tool_call_id)
+            .with_context(|| {
+                format!(
+                    "turn: the parked round holds no call `{}` — the answer cannot be placed",
+                    resume.tool_call_id
+                )
+            })?;
+        let mut arguments = call.function.arguments.clone();
+        arguments["resume"] = json!({
+            "journal": resume.journal,
+            "answers": resume.answers,
+        });
+        let world = gravity_booth::tools::World {
+            store_url: &turn.store_url,
+            memory_scope: Some(turn.memory_scope),
+            mounts: &mounts,
+            session: &session,
+            channel: Some(turn.channel_id),
+            ends_on: &ends_on,
+            dispatch: dispatch_flag(),
+        };
+        let content = {
+            let mut doors = VenueDoors { ctx: &mut *ctx };
+            match gravity_booth::tools::call(
+                &mut doors,
+                &call.function.name,
+                &arguments,
+                &world,
+                &mut walked,
+            ) {
+                Ok(value) => {
+                    // The same net-effect record every round writes: what the store owes the next
+                    // turn is the effect, not the resume that produced it.
+                    let told = conclusion(&value);
+                    let event = ToolEvent {
+                        tool: call.function.name.clone(),
+                        args: arguments.to_string(),
+                        result: told.to_string(),
+                    };
+                    call_rows.push(log.row(Role::System, Kind::ToolCall, &render_tool_event(&event))?);
+                    told.to_string()
+                }
+                // A failure is a value the MODEL reads, exactly as in a round: the person answered
+                // and the step still could not finish, which is something the model has to see.
+                Err(error) => json!({ "error": error }).to_string(),
+            }
+        };
+        messages.push(json!({ "role": "assistant", "tool_calls": resume.calls }));
+        messages.push(json!({
+            "role": "tool",
+            "tool_call_id": resume.tool_call_id,
+            "content": content,
+        }));
+    }
     let mut pump = Pump::open(&turn, &messages);
     // A stop can land between the open and the first token: the connect is not a
     // boundary anyone reads, so the wait for it is one.
@@ -1236,14 +1442,6 @@ fn turn(
         // answer.
         let parsed = gravity_core::tool::parse_tool_calls(&json!({ "tool_calls": calls }))
             .context("turn: malformed tool calls from the provider")?;
-        // The mount table the deployment declares (prism's manifest, carried in
-        // the turn args): operation language → the mount type that serves it.
-        // Empty is a fact ("this deployment declares no nodes"), absent is not.
-        let mounts = mounts_of_settings(&settings, args);
-        // Residency for a mount call is the CONVERSATION (ADR-0001 §6 leaves
-        // the key to the caller): a step script's own state survives the turns
-        // of one conversation and nothing else.
-        let session = format!("channel-{channel_id}-member-{}", turn.member_id);
         // The COLD path (PLAN Phase 2.5), before the round is dispatched: a
         // `human`-nature call touches the outside world and may not answer for
         // minutes, so the transcript stops carrying payloads it has already used.
@@ -1438,7 +1636,7 @@ fn turn(
                     turn.recipe.window.unwrap_or(0)
                 );
                 let row = log.row(Role::Assistant, Kind::Text, &note)?;
-                let mut keep = vec![question];
+                let mut keep = opened_rows.clone();
                 keep.extend(call_rows.iter().copied());
                 keep.push(row);
                 log.close(&keep, "")?;
@@ -1512,7 +1710,7 @@ fn turn(
         anyhow::bail!("turn: provider stream yielded no tokens");
     }
     let answer = log.row(Role::Assistant, Kind::Text, &reply)?;
-    let mut keep = vec![question];
+    let mut keep = opened_rows.clone();
     keep.extend(call_rows);
     keep.push(answer);
     // THE POST-VERIFICATION: the keep set is this turn's CLAIM about what it wrote, and it is
@@ -3757,6 +3955,58 @@ impl<'a> TurnLog<'a> {
         ))
     }
 
+    /// Continue a turn that ALREADY EXISTS — banner aside, the same turn.
+    ///
+    /// A turn's id is minted by the store inside the append that writes its first row (k10r
+    /// ADR-0024 §2), so a turn that stopped to wait for a person is not a new turn: it is that
+    /// turn, resumed. Reopening therefore writes NOTHING. It takes the id the waiting row carried
+    /// and reads back the rows the turn already wrote, because `close` names every row it keeps,
+    /// and a resumed turn must keep what the first pass said — the row that carried the wait
+    /// included, since that row IS the resume state.
+    ///
+    /// The rows come from the store's own history (`GET …/messages`, the read `verify` already
+    /// uses) rather than from a copy in the payload: two devices answering one wait then cannot
+    /// disagree about what the turn had said, and a payload cannot talk the close into keeping a
+    /// row that was never written.
+    fn reopen(
+        store_url: &'a str,
+        channel: u64,
+        turn_id: u64,
+        user: &'a str,
+    ) -> anyhow::Result<Self> {
+        let url = format!("{store_url}/channels/{channel}/messages");
+        let resp = ureq::get(&url)
+            .call()
+            .context("turn: reopening a turn could not read its channel")?;
+        let rows: Vec<Value> =
+            serde_json::from_reader(resp.into_reader()).context("turn: bad channel history")?;
+        let mut mine: Vec<(u64, u16)> = rows
+            .iter()
+            .filter(|row| {
+                row.get("key")
+                    .and_then(|key| key.get("turn_id"))
+                    .and_then(Value::as_u64)
+                    == Some(turn_id)
+            })
+            .filter_map(|row| {
+                let key = row.get("key")?;
+                Some((key.get("ts_ms")?.as_u64()?, key.get("sub")?.as_u64()? as u16))
+            })
+            .collect();
+        mine.sort_unstable();
+        anyhow::ensure!(
+            !mine.is_empty(),
+            "turn: channel {channel} holds no rows for turn {turn_id} — a resumed turn must already exist"
+        );
+        Ok(Self {
+            store_url,
+            channel,
+            turn_id,
+            user,
+            rows: mine,
+        })
+    }
+
     /// Write one row, with gravity's clock as its key (k10r ADR-0008 §3) and
     /// `sub` 0: inside a turn the clock already orders the rows, and `sub` is the
     /// same-millisecond tiebreak, which a round boundary never needs.
@@ -4726,5 +4976,240 @@ mod tests {
         // A body that is not a key at all cannot be counted as evidence FOR the claim.
         let noise = vec![json!({ "content": "x" }), json!({ "key": { "ts_ms": "? " } })];
         assert_eq!(missing_rows(&noise, &[(1, 0)]), vec![(1, 0)]);
+    }
+}
+
+/// The turn's own ledger, against a real k10r: what reopening reads, and what a resumed close
+/// keeps. Both are the store's answers, so both are tested against it rather than against a
+/// fixture that agrees with this file's reading of the wire.
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    clippy::panic_in_result_fn
+)]
+mod turnlog_tests {
+    use super::*;
+
+    /// k10r parses member ids and a channel's subject id as uuids, so a fixture that says
+    /// `user-1` gets a 400 about a channel nobody opened.
+    const U1: &str = "018f0000-0000-7000-8000-000000000001";
+    const U2: &str = "018f0000-0000-7000-8000-000000000002";
+
+    /// A channel of the member's own, made the way the turn's own door makes one: the id is
+    /// derived from the member, the row states the corpus, and the membership is a second write.
+    fn own_line(store_url: &str, member: &str, scope: u64) -> u64 {
+        let channel = channel_id_for(member);
+        // The body's answer is not optional: a channel that failed to open makes the join below a
+        // 400 about a channel nobody created, which is a test that lies about what it tested.
+        let opened = ureq::post(&format!("{store_url}/channels/{channel}")).send_json(json!({
+            "app_id": GRAVITY_APP_ID,
+            "scene": "conversation",
+            "created_ms": now_ms(),
+            "solo": 1,
+            "scope": scope,
+            "subject_kind": "member",
+            "subject_id": member,
+        }));
+        assert!(
+            opened.is_ok() || opened.as_ref().is_err_and(|e| matches!(e, ureq::Error::Status(code, _) if (200..300).contains(code))),
+            "opening the channel: {opened:?}"
+        );
+        join_member(store_url, channel, member, Some(member), HUMAN_ROLE)
+            .expect("join the member");
+        channel
+    }
+
+    async fn store() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app = mem_server::open(dir.path().to_path_buf()).expect("mem-server");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        (dir, format!("http://{addr}"))
+    }
+
+    /// A resumed turn is the SAME turn: no second id, no new opening row, and the rows the first
+    /// pass wrote are the ones the resumed close keeps.
+    ///
+    /// The multi-thread flavour is not decoration: the store runs on this runtime while the turn's
+    /// own HTTP calls block, and a single-worker runtime would deadlock the fixture against itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_resumed_turn_reads_back_its_rows_and_a_close_that_keeps_them_keeps_them() {
+        let (_dir, store_url) = store().await;
+        let channel = own_line(&store_url, U1, 7);
+
+        // First pass: the question opens the turn, and the wait is one more row.
+        let (mut log, _question) = TurnLog::open(
+            &store_url,
+            channel,
+            "which one?",
+            Role::User,
+            Kind::Text,
+            U1,
+        )
+        .expect("open");
+        let turn_id = log.turn_id;
+        log.row(
+            Role::Assistant,
+            Kind::Text,
+            r#"{"waiting": {"tokens": [1], "journal": "AQID"}}"#,
+        )
+        .expect("the waiting row");
+        let written = log.rows.clone();
+        drop(log);
+        assert_eq!(written.len(), 2, "two rows were written: {written:?}");
+
+        // Resume: no write, and exactly the rows the first pass wrote.
+        let resumed =
+            TurnLog::reopen(&store_url, channel, turn_id, U1).expect("reopen the turn");
+        assert_eq!(
+            resumed.rows, written,
+            "reopening reads back the turn's own rows, in order"
+        );
+
+        // The close names every row it keeps. A resumed turn that forgot the first pass would
+        // erase the very history it is answering.
+        resumed.close(&resumed.rows, "").expect("close");
+
+        let history: Vec<Value> = serde_json::from_reader(
+            ureq::get(&format!("{store_url}/channels/{channel}/messages"))
+                .call()
+                .expect("read back")
+                .into_reader(),
+        )
+        .expect("bad history");
+        let kept: Vec<(u64, u16)> = history
+            .iter()
+            .filter(|row| {
+                row.get("key")
+                    .and_then(|key| key.get("turn_id"))
+                    .and_then(Value::as_u64)
+                    == Some(turn_id)
+            })
+            .filter_map(|row| {
+                let key = row.get("key")?;
+                Some((key.get("ts_ms")?.as_u64()?, key.get("sub")?.as_u64()? as u16))
+            })
+            .collect();
+        for row in &written {
+            assert!(
+                kept.contains(row),
+                "the close kept what the first pass wrote: {row:?} missing from {kept:?}"
+            );
+        }
+    }
+
+    /// The resume state is READ BACK, not repeated: the payload names the turn and carries the
+    /// journal and the answers, and the call that stopped comes from the row the wait left.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_resume_resolves_through_the_row_the_wait_left() {
+        let (_dir, store_url) = store().await;
+        let channel = own_line(&store_url, U1, 7);
+        let (mut log, _q) = TurnLog::open(
+            &store_url,
+            channel,
+            "which one?",
+            Role::User,
+            Kind::Text,
+            U1,
+        )
+        .expect("open");
+        let turn_id = log.turn_id;
+        let calls = json!([{
+            "id": "c1",
+            "type": "function",
+            "function": { "name": "list_tasks", "arguments": "{}" }
+        }]);
+        log.row(
+            Role::System,
+            Kind::ToolCall,
+            &json!({
+                "waiting": { "tokens": [1], "journal": "AQID" },
+                "tool_call_id": "c1",
+                "calls": calls,
+                "turn": format!("{channel}:{turn_id}"),
+            })
+            .to_string(),
+        )
+        .expect("the waiting row");
+
+        let args = json!({
+            "resume": {
+                "turn": format!("{channel}:{turn_id}"),
+                "journal": "AQID",
+                "answers": { "1": 42 },
+            }
+        });
+        let resume = resume_of(&args, &store_url, channel)
+            .expect("a resume to resolve")
+            .expect("the turn is waiting");
+        assert_eq!(resume.turn_id, turn_id, "the SAME turn is continued");
+        assert_eq!(resume.tool_call_id, "c1", "the call that stopped");
+        assert_eq!(resume.calls, calls, "the round is carried verbatim");
+        assert_eq!(resume.journal, "AQID");
+        assert_eq!(resume.answers, json!({ "1": 42 }), "the person's answer");
+    }
+
+    /// A turn that is not waiting cannot be resumed, and the refusal says which one: answering
+    /// into a void would write the tool's result onto a turn that never asked anything.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn resuming_a_turn_that_is_not_waiting_is_refused() {
+        let (_dir, store_url) = store().await;
+        let channel = own_line(&store_url, U1, 7);
+        let (log, _q) = TurnLog::open(
+            &store_url,
+            channel,
+            "hello",
+            Role::User,
+            Kind::Text,
+            U1,
+        )
+        .expect("open");
+        let turn_id = log.turn_id;
+        let args = json!({
+            "resume": {
+                "turn": format!("{channel}:{turn_id}"),
+                "journal": "AQID",
+                "answers": {},
+            }
+        });
+        let why = resume_of(&args, &store_url, channel)
+            .err()
+            .expect("nothing to resume");
+        let said = why.to_string();
+        assert!(
+            said.contains(&format!("turn {turn_id} on channel {channel} is not waiting")),
+            "the refusal names the turn: {said}"
+        );
+    }
+
+    /// A turn id the channel has never seen is refused by name, not reopened onto nothing: the
+    /// answer that arrives for it is answering a turn that does not exist.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reopening_a_turn_the_channel_never_had_is_refused() {
+        let (_dir, store_url) = store().await;
+        let channel = own_line(&store_url, U2, 7);
+        let (_log, _q) = TurnLog::open(
+            &store_url,
+            channel,
+            "hello",
+            Role::User,
+            Kind::Text,
+            U2,
+        )
+        .expect("open");
+        let why = TurnLog::reopen(&store_url, channel, 9_999, U2)
+            .err()
+            .expect("no such turn");
+        let said = why.to_string();
+        assert!(
+            said.contains("holds no rows for turn 9999"),
+            "the refusal names the turn: {said}"
+        );
     }
 }

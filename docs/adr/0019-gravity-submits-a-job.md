@@ -91,10 +91,27 @@ one this record's "a run that outlives its job" rule takes in practice:
   and dispatches `job::resume_step` (same mount, same language, same script — the program is an
   input of the resume, because nothing of it survived).
 
-Still missing, and it is one edit: the page's `answer` entry takes a payload carrying
-`journal` + `answers`, dispatches that resume, appends the answer as the parked call's `tool`
-result, and re-enters the turn loop with `messages` rebuilt from the open row — continuing the
-SAME turn rather than starting a new one with a message the person never said.
+- **continuing the turn writes nothing new on the store's side.** A turn's id is minted once, at
+  its first row (k10r ADR-0024 §2), so a waited-for turn is REOPENED rather than started:
+  `TurnLog::reopen` takes the id the waiting row carried and reads the turn's rows back through
+  the read `verify` already uses, and the close it later writes keeps them — the row that carried
+  the wait included, because that row IS the resume state (k10r ADR-0024 §9, added with this).
+  Pinned by `turnlog_tests` in this binary, against a real mem-server.
+
+- **the answer continues the SAME turn** (2026-12-06). A payload carrying `resume: {turn, journal,
+  answers}` is not a new turn and not a new message: `turn()` reads the waiting row back
+  (`resume_of`), dispatches the parked call again with the journal and the answers among its
+  arguments, appends that call's answer as the round's one `tool` result, and re-enters the loop
+  with the round's `assistant` message carried verbatim. The log is reopened, so nothing is
+  minted and no receipt is sent: the page already holds the turn's id and has drawn its question.
+  The compression branch is skipped, because a side branch summarizes a span that ends before the
+  person's NEW message and a resumed turn has none.
+
+Still missing is the witness and the page's half: a real parked mount (a score step that parks,
+through a carrier) driven twice end to end, and the page's `answer` entry handing this payload
+over. What those two cannot change is the store side: `turnlog_tests` pins the resume state being
+read out of the waiting row, a turn that is not waiting being refused by name, and the same turn's
+rows surviving its resumed close.
 
 
 ## Consequences

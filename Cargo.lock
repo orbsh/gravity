@@ -19,9 +19,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "ahash"
-version = "0.8.15"
+version = "0.8.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
+checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
@@ -339,7 +339,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "aura-booth"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/aura?branch=main#7295423139877cb99b5a2b63260af5d21baa2afa"
+source = "git+https://github.com/orbsh/aura?branch=main#3bd753d3eed3099f3f0a05a39dd19b7cd5f11905"
 dependencies = [
  "anyhow",
  "induction-protocol",
@@ -351,7 +351,7 @@ dependencies = [
 [[package]]
 name = "aura-config"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/aura?branch=main#7295423139877cb99b5a2b63260af5d21baa2afa"
+source = "git+https://github.com/orbsh/aura?branch=main#3bd753d3eed3099f3f0a05a39dd19b7cd5f11905"
 dependencies = [
  "knus",
  "miette",
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "aura-engine"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/aura?branch=main#7295423139877cb99b5a2b63260af5d21baa2afa"
+source = "git+https://github.com/orbsh/aura?branch=main#3bd753d3eed3099f3f0a05a39dd19b7cd5f11905"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -382,7 +382,7 @@ dependencies = [
 [[package]]
 name = "aura-realm"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/aura?branch=main#7295423139877cb99b5a2b63260af5d21baa2afa"
+source = "git+https://github.com/orbsh/aura?branch=main#3bd753d3eed3099f3f0a05a39dd19b7cd5f11905"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -722,9 +722,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.12.0"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -1214,7 +1214,7 @@ checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 [[package]]
 name = "effector-config"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/effector?branch=main#144059ab6938069ecd3e8f28d632a6eaf27f701c"
+source = "git+https://github.com/orbsh/effector?branch=main#d0cb02102896b54bb7e0c4b80ca8b6118e156789"
 dependencies = [
  "serde",
 ]
@@ -1222,7 +1222,7 @@ dependencies = [
 [[package]]
 name = "effector-protocol"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/effector?branch=main#144059ab6938069ecd3e8f28d632a6eaf27f701c"
+source = "git+https://github.com/orbsh/effector?branch=main#d0cb02102896b54bb7e0c4b80ca8b6118e156789"
 dependencies = [
  "anyhow",
  "induction-protocol",
@@ -1233,7 +1233,7 @@ dependencies = [
 [[package]]
 name = "effector-runtime"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/effector?branch=main#144059ab6938069ecd3e8f28d632a6eaf27f701c"
+source = "git+https://github.com/orbsh/effector?branch=main#d0cb02102896b54bb7e0c4b80ca8b6118e156789"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -1345,9 +1345,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.16"
+version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "fjall"
@@ -2219,7 +2219,7 @@ dependencies = [
 [[package]]
 name = "induction-guest"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/induction?branch=main#055679c3331e74651deb65b62c7ebef4887593c0"
+source = "git+https://github.com/orbsh/induction?branch=main#5f19860a6e8f60ac8320de2f21bfdd2b48159e8e"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -2230,7 +2230,7 @@ dependencies = [
 [[package]]
 name = "induction-host"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/induction?branch=main#055679c3331e74651deb65b62c7ebef4887593c0"
+source = "git+https://github.com/orbsh/induction?branch=main#5f19860a6e8f60ac8320de2f21bfdd2b48159e8e"
 dependencies = [
  "induction-protocol",
  "libc",
@@ -2241,7 +2241,7 @@ dependencies = [
 [[package]]
 name = "induction-protocol"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/induction?branch=main#055679c3331e74651deb65b62c7ebef4887593c0"
+source = "git+https://github.com/orbsh/induction?branch=main#5f19860a6e8f60ac8320de2f21bfdd2b48159e8e"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -2877,7 +2877,7 @@ dependencies = [
 [[package]]
 name = "okm-core"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "fjall",
  "getrandom 0.3.4",
@@ -2896,7 +2896,7 @@ dependencies = [
 [[package]]
 name = "okm-derive"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -2907,7 +2907,7 @@ dependencies = [
 [[package]]
 name = "okm-entry"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "okm-core",
  "serde_json",
@@ -2916,7 +2916,7 @@ dependencies = [
 [[package]]
 name = "okm-lake"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "arrow",
  "bytes",
@@ -2935,7 +2935,7 @@ dependencies = [
 [[package]]
 name = "okm-query"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "okm-core",
 ]
@@ -2943,7 +2943,7 @@ dependencies = [
 [[package]]
 name = "okm-steel"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -2957,7 +2957,7 @@ dependencies = [
 [[package]]
 name = "okm-value"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "indexmap 2.14.2",
  "serde",
@@ -2966,7 +2966,7 @@ dependencies = [
 [[package]]
 name = "okm-vector"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 dependencies = [
  "okm-core",
 ]
@@ -2974,7 +2974,7 @@ dependencies = [
 [[package]]
 name = "okm-wire"
 version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#0d312693ac5aa5bcaed0c252e4ca4e394f6dccaa"
+source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
 
 [[package]]
 name = "once_cell"
@@ -3571,9 +3571,9 @@ checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustc_version"
@@ -3735,12 +3735,12 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "score-core"
 version = "0.0.0"
-source = "git+https://github.com/orbsh/score?branch=main#994ec3f3da02ae74f442f5db64f427364665c007"
+source = "git+https://github.com/orbsh/score?branch=main#331212df90e0fddc2c3eb2e59ac79d262118e2b2"
 
 [[package]]
 name = "score-lang"
 version = "0.0.0"
-source = "git+https://github.com/orbsh/score?branch=main#994ec3f3da02ae74f442f5db64f427364665c007"
+source = "git+https://github.com/orbsh/score?branch=main#331212df90e0fddc2c3eb2e59ac79d262118e2b2"
 dependencies = [
  "score-core",
 ]
