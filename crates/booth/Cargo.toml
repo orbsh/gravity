@@ -9,10 +9,11 @@ name = "gravity-turn"
 path = "src/bin/turn.rs"
 
 [dependencies]
-# The run engine (gravity ADR-0011): a plan is a graph and a run is a log, and
-# the fold lives in its own crate so nothing here re-implements "what is ready".
-# A path dependency while both repos are local; it becomes a git dependency the
-# day schematic is pushed (the rule for every ~/world library).
+# The run engine (ADR-0021): a skill's plan is a score program, and a run of it is a
+# score journal. The language owns the graph, the fold and the log, so nothing here
+# re-implements "what is ready". `schematic` is on its way out in the same ADR.
+score-core = { git = "https://github.com/orbsh/score", branch = "main" }
+score-lang = { git = "https://github.com/orbsh/score", branch = "main" }
 schematic = { git = "https://github.com/orbsh/schematic", branch = "main" }
 aura-booth = { git = "https://github.com/orbsh/aura", branch = "main" }
 aura-engine = { git = "https://github.com/orbsh/aura", branch = "main", default-features = false }
