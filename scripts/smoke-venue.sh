@@ -102,6 +102,18 @@ def code_id() -> int:
 # The RESIDENT leg (SMOKE_PY=1): a python row the turn calls TWICE, so the second answer can only
 # be right if the row's own globals survived between the calls (gravity ADR-0014 §5). Absent file
 # = the leg is off.
+# THE RUN LEG (ADR-0021): the id of the skill whose program PARKS on a `request`, so a run
+# outlives the turn that started it and a page answers it afterwards. Absent file = off.
+ASK_SKILL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ask_skill_id")
+
+
+def ask_skill_id():
+    if not os.path.exists(ASK_SKILL_FILE):
+        return None
+    with open(ASK_SKILL_FILE) as handle:
+        return int(handle.read())
+
+
 PY_CODE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "py_code_id")
 
 
@@ -186,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             ROUNDS += 1
         note_seen(body)
         # round 1's check needs the body, and a refusal must not start a 200.
-        if round_index == 1 and b"github-issues" not in body:
+        if round_index == 1 and b"github-issues" not in body and b"park a run" not in body:
             self.send_response(500)
             self.send_header("content-length", "0")
             self.end_headers()
@@ -227,6 +239,52 @@ class Handler(BaseHTTPRequestHandler):
             chunk(b"data: [DONE]\n\n")
             chunk(b"")
 
+        # THE RUN LEG'S OWN SCRIPT (ADR-0021). A turn whose text names it drives a PROGRAM:
+        # the model calls `start` on a skill that parks on a `request`, and the run outlives the
+        # turn. The round counter is NOT used here: the venue hands the transcript back with its
+        # tool answers as `[tool] …` lines, which the counter's reset rule cannot tell from prose,
+        # so this leg reads its own progress out of the transcript.
+        # THE PERSON'S WORDS, exactly: the tool table mentions a parked run too, so a loose
+        # substring test here would hijack another turn's rounds.
+        if b'"content":"park a run"' in body and ask_skill_id() is not None:
+            # THE TRANSCRIPT'S OWN TOOL ANSWERS: a tool message is a ROLE, not a `[tool] …`
+            # text line — counting the text leaves this leg asking for `start` forever, which is
+            # how a turn ends up "not converging in 8 rounds".
+            _answered = [m for m in json.loads(body).get("messages", []) if m.get("role") == "tool"]
+            rounds = len(_answered)
+            if rounds == 0:
+                event(
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "r1",
+                                "function": {
+                                    "name": "start",
+                                    "arguments": json.dumps({"skill_id": ask_skill_id()}),
+                                },
+                            }
+                        ]
+                    }
+                )
+            else:
+                # THE RUN HAS TO BE PARKED BY THE TOOL'S OWN WORDS: a `start` that refused (a
+                # program with problems, a store that would not take the snapshot) answers an
+                # error, and the turn then finishes normally — a scripted model says hello and
+                # the failure looks like a model that chose not to use a tool. So the last tool
+                # line is read here, and a line without a waiting set is a 500 with the reason.
+                said = str(_answered[-1].get("content")) if _answered else ""
+                if '"asks"' not in said and '"requests"' not in said:
+                    with open(os.path.join(os.path.dirname(ASK_SKILL_FILE), "runleg.json"), "wb") as out:
+                        out.write(body)
+                    print("run leg: the start tool refused", flush=True)
+                    self.send_response(500)
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                    return
+                for piece in CHUNKS:
+                    event({"content": piece})
+            finish()
+            return
         if round_index == 0:
             # A real model with the list in front of it asks for a capability
             # first: resolve_skills, the group that lists what this deployment
@@ -416,6 +474,27 @@ curl -sf -X POST "http://127.0.0.1:$MEM_PORT/skills/37" \
     >"$ROOT/skill.json" || fail "declaring a skill failed"
 grep -q '"created":true' "$ROOT/skill.json" || fail "the skill was not created: $(cat "$ROOT/skill.json")"
 echo "ok: a skill is declared for the resolver to find"
+
+# THE RUN LEG'S SKILL (ADR-0021): its program asks a person and closes when answered, so the
+# run OUTLIVES the turn — the one shape a unit test cannot stand in for. The id comes back the
+# way a model gets it, through `resolve`: the declaration door answers `{created}`, not an id.
+curl -sf -X POST "http://127.0.0.1:$MEM_PORT/skills/37" \
+    -H 'content-type: application/json' \
+    -d '{"name":"ask-branch","title":"ask","content":"Asks which branch to work on.","steps":"ask = request(form: {title: \"Pick a branch\", fields: [{name: \"branch\", type: \"string\"}]})\ndone = end()\nask -> done<answer|>\n"}' \
+    >"$ROOT/ask_skill.json" || fail "declaring the parking skill failed"
+grep -q '"created":true' "$ROOT/ask_skill.json" || fail "the parking skill was not created: $(cat "$ROOT/ask_skill.json")"
+curl -sf -X POST "http://127.0.0.1:$MEM_PORT/skills/37/resolve" \
+    -H 'content-type: application/json' \
+    -d '{"query":"which branch should I work on"}' >"$ROOT/ask_resolve.json" \
+    || fail "resolving the parking skill failed"
+python3 -c 'import json,sys
+found = json.load(open(sys.argv[1]))
+rows = [c for c in found if c["name"] == "ask-branch"]
+if not rows:
+    raise SystemExit(f"the parking skill is not resolvable: {found}")
+print(rows[0]["node_id"])' "$ROOT/ask_resolve.json" >"$ROOT/ask_skill_id" \
+    || fail "the parking skill answered no id: $(cat "$ROOT/ask_resolve.json")"
+echo "ok: a skill whose program parks on a person is declared (id $(cat "$ROOT/ask_skill_id"))"
 
 # Only the TWO SPAWN SPECS are environment here: where the guest binaries live. The deployment
 # facts (store URL, model, endpoint, key env, memory scope) are ROWS in the turn type's namespace
@@ -736,11 +815,86 @@ async def main():
             if dupes:
                 print(f"  DUPLICATED ids: {dupes}")
 
+        await run_leg(ws)
+
+
+async def drain(ws, seconds=1.0):
+    """Read and DISCARD whatever is still on the wire. A turn's last frames and the next
+    submit are not ordered by anything the page can see: a `turn.done` already read does not
+    mean the socket is empty, and a leg that starts reading mid-stream collects the last leg's
+    frames as its own."""
+    loop = asyncio.get_event_loop()
+    while seconds > 0:
+        started = loop.time()
+        try:
+            await asyncio.wait_for(ws.recv(), timeout=min(seconds, 0.25))
+        except asyncio.TimeoutError:
+            seconds -= loop.time() - started
+            continue
+        seconds -= loop.time() - started
+
+
+async def run_leg(ws):
+    """THE RUN LEG (gravity ADR-0021): a program parks on a `request`, the turn that started
+    it finishes, and the run is answered FROM HERE — the page's half, through the venue's own
+    event. A run that cannot outlive its turn is a form nobody can answer."""
+    await drain(ws)
+    await ws.send(
+        json.dumps(
+            {
+                "dest": "turn.submit",
+                # The words are the whole difference: the deployment's model (a script here)
+                # drives the program when the turn names this leg.
+                "data": {"user_message": "park a run", "event": "ui:turn.delta"},
+            }
+        )
+    )
+    ops = []
+    if not await settle(ws, ops):
+        raise SystemExit("FAIL: the run leg's turn did not finish")
+    opened = [
+        op["data"]["turn"]
+        for op in ops
+        if (op.get("slot") or "").endswith("turn.opened") and isinstance(op.get("data"), dict)
+    ]
+    print(f"run leg: opened {opened}")
+    bundles = [
+        op["data"]
+        for op in ops
+        if isinstance(op.get("data"), dict) and op["data"].get("type") == "bundle"
+    ]
+    if len(bundles) != 1:
+        raise SystemExit(f"FAIL: the parked run drew {len(bundles)} bundles: {ops}")
+    address = bundles[0]["id"]
+    # THE ANSWER GOES AS THE SAME BUNDLE'S `id`, on the dest its `sink` named: the venue
+    # stamps who is speaking, so the page still names nothing but the row it is answering.
+    await ws.send(json.dumps({"dest": "run.answer", "id": address, "data": {"branch": "left"}}))
+    loop = asyncio.get_event_loop()
+    budget, done = 20.0, False
+    while budget > 0:
+        started = loop.time()
+        try:
+            said = await asyncio.wait_for(ws.recv(), timeout=min(budget, 5.0))
+        except asyncio.TimeoutError:
+            budget -= loop.time() - started
+            continue
+        budget -= loop.time() - started
+        for op in json.loads(text_of(said)):
+            slot = op.get("slot") or op.get("name") or ""
+            if slot.endswith("run.done"):
+                done = op.get("data", {}).get("complete") is True
+    if not done:
+        raise SystemExit("FAIL: the answered run never finished")
+    print(f"run: parked at {address}, answered, complete")
+
 
 asyncio.run(main())
 PAGE
-    echo "--- the renderer leg: one tab, two turns ---"
-    python3 "$ROOT/page.py" "$PRISM_PORT" 2 || fail "the page leg failed"
+    echo "--- the renderer leg: one tab, two turns, and a run answered from the page ---"
+    python3 "$ROOT/page.py" "$PRISM_PORT" 2 | tee "$ROOT/page.log" || fail "the page leg failed"
+    grep -q "^run: parked at [0-9]*/ask, answered, complete" "$ROOT/page.log" \
+        || fail "a parked run was not answered from the page: $(tail -3 "$ROOT/page.log")"
+    echo "ok: a run parked, a page answered it through the venue, and the run finished"
 
     # A PERSON'S LINE IS NAMED BY THE VENUE. The page spoke as the account (the venue's stamp), and
     # the venue is the layer holding the registry — so the member row the booth created for them

@@ -1542,6 +1542,12 @@ fn turn(
             };
             // A `send` to the page happens where the plan put it: the row goes as soon
             // as the step that said so completed, not at the end of the turn.
+            //
+            // AND IT NAMES THE ACCOUNT, not the device: the venue's device fan-out reaches
+            // RENDERERS, and a page that speaks `/channel` is not one (`run.page reached no
+            // renderer` is what a device-addressed frame gets). The account is also the
+            // right address on its own terms: a person reads a conversation on whichever
+            // machine they are sitting at.
             if !page.is_empty() {
                 emit(
                     ctx,
