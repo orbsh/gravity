@@ -116,7 +116,9 @@ one this record's "a run that outlives its job" rule takes in practice:
   as that call's value.
 
 Still missing is a witness with a real node (a score step that parks, through a carrier, driven
-twice end to end) and the page's half, which hands this payload over. What those two cannot change is the store side: `turnlog_tests` pins the resume state being
+twice end to end). The page's half is no longer missing: `scripts/smoke-venue.sh`'s third turn
+parks a run on a real request, takes the bundle the venue drew as a message, answers it on the
+address the bundle carried, and the run finishes. What it cannot change is the store side: `turnlog_tests` pins the resume state being
 read out of the waiting row, a turn that is not waiting being refused by name, and the same turn's
 rows surviving its resumed close.
 
