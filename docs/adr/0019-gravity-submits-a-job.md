@@ -107,9 +107,15 @@ one this record's "a run that outlives its job" rule takes in practice:
   The compression branch is skipped, because a side branch summarizes a span that ends before the
   person's NEW message and a resumed turn has none.
 
-Still missing is the witness and the page's half: a real parked mount (a score step that parks,
-through a carrier) driven twice end to end, and the page's `answer` entry handing this payload
-over. What those two cannot change is the store side: `turnlog_tests` pins the resume state being
+- **the step's return trip is witnessed at the door seam**: `crates/booth/tests/park_resume.rs`
+  runs one `run` call whose door answers the carrier's parked value, then the same call again with
+  `resume` — through both doors gravity has, the direct mount call and the job envelope. It pins
+  what is gravity's own: the parked value passes through unreshaped, the second call reaches the
+  SAME mount with the SAME script and the journal among its arguments, and the answer comes back
+  as that call's value.
+
+Still missing is a witness with a real node (a score step that parks, through a carrier, driven
+twice end to end) and the page's half, which hands this payload over. What those two cannot change is the store side: `turnlog_tests` pins the resume state being
 read out of the waiting row, a turn that is not waiting being refused by name, and the same turn's
 rows surviving its resumed close.
 
