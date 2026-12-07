@@ -27,13 +27,11 @@ fn parked() -> Value {
     json!({ "parked": { "tokens": [1], "journal": "AQID" } })
 }
 
-/// A door that answers what a mount says and remembers what it was asked.
+/// A door that answers what a node says and remembers what it was asked.
 struct FakeDoors {
-    /// What the mount answers the next time it is asked, then the ordinary reply.
+    /// What the node answers the next time it is asked, then the ordinary reply.
     next: Option<Value>,
-    /// Every `mount` call in order: `(type, key, args)`.
-    mounts: Vec<(String, String, Value)>,
-    /// Every dispatched job in order.
+    /// Every dispatched job in order — the only way code runs (ADR-0019 §5).
     jobs: Vec<Value>,
 }
 
@@ -41,7 +39,6 @@ impl FakeDoors {
     fn new() -> Self {
         Self {
             next: None,
-            mounts: Vec::new(),
             jobs: Vec::new(),
         }
     }
@@ -77,12 +74,6 @@ impl Doors for FakeDoors {
         Ok(Self::code_row())
     }
 
-    fn mount(&mut self, type_name: &str, key: &str, args: Value) -> Result<Value, String> {
-        self.mounts
-            .push((type_name.to_string(), key.to_string(), args));
-        Ok(self.next.take().unwrap_or_else(|| json!({ "ok": true })))
-    }
-
     fn dispatch(&mut self, job: Value) -> Result<Value, String> {
         self.jobs.push(job);
         let value = self.next.take().unwrap_or_else(|| json!({ "ok": true }));
@@ -91,7 +82,7 @@ impl Doors for FakeDoors {
     }
 }
 
-fn world<'a>(mounts: &'a [(String, String)], session: &'a str, dispatch: bool) -> World<'a> {
+fn world<'a>(mounts: &'a [(String, String)], session: &'a str) -> World<'a> {
     World {
         store_url: "http://store",
         memory_scope: Some(9),
@@ -99,7 +90,6 @@ fn world<'a>(mounts: &'a [(String, String)], session: &'a str, dispatch: bool) -
         session,
         channel: Some(7),
         ends_on: &EMPTY,
-        dispatch,
     }
 }
 
@@ -111,12 +101,15 @@ fn mounts() -> Vec<(String, String)> {
     vec![("exec".to_string(), "exec-node".to_string())]
 }
 
-/// The park leaves the booth as the mount answered it, and the answer goes back to the SAME
+/// The park leaves the booth as the node answered it, and the answer goes back to the SAME
 /// step: same mount, same script, with the journal and the answers among its arguments.
+///
+/// There is one road to a node (ADR-0019 §5), so this pins the envelope itself — the executor,
+/// the program and the resume, in the argument map the runner reads.
 #[test]
 fn a_parked_run_leaves_as_a_journal_and_the_answer_goes_back_to_the_same_step() {
     let mounts = mounts();
-    let world = world(&mounts, "channel-7-member-u1", false);
+    let world = world(&mounts, "channel-7-member-u1");
     let mut walked: Vec<Walked> = Vec::new();
     let mut doors = FakeDoors::new();
 
@@ -132,7 +125,7 @@ fn a_parked_run_leaves_as_a_journal_and_the_answer_goes_back_to_the_same_step() 
     assert_eq!(
         first,
         parked(),
-        "the carrier's parked value is passed through, not reshaped"
+        "the node's parked value is passed through, not reshaped"
     );
 
     let answer = tools::call(
@@ -148,84 +141,28 @@ fn a_parked_run_leaves_as_a_journal_and_the_answer_goes_back_to_the_same_step() 
     .expect("the resumption ran");
     assert_eq!(answer, json!({ "ok": true }), "the step's answer, as it came");
 
-    let calls = &doors.mounts;
-    assert_eq!(calls.len(), 2, "one call for the park, one for the answer");
-    let (first_type, first_key, first_args) = &calls[0];
-    let (second_type, second_key, second_args) = &calls[1];
-    assert_eq!(first_type, second_type, "the SAME mount serves both");
-    assert_eq!(second_type, "exec-node");
-    assert_eq!(
-        first_key, second_key,
-        "and the same residency carries the step's own state across the wait"
-    );
-    assert_eq!(
-        second_args["code"], first_args["code"],
-        "the program is an input of every call: nothing of it survived the realm"
-    );
-    assert_eq!(
-        second_args["args"]["resume"]["journal"], "AQID",
-        "the journal the wait handed out is what the second call carries back: {second_args}"
-    );
-    assert_eq!(
-        second_args["args"]["resume"]["answers"]["1"], 42,
-        "and the person's answer with it: {second_args}"
-    );
-    assert!(
-        first_args["args"].get("resume").is_none(),
-        "the first call asked nothing about resuming: {first_args}"
-    );
-}
-
-/// The job door carries the same thing: the flag changes the transport, never the arguments a
-/// step sees. This is the second door, and nothing in `tools.rs` exercised it before.
-#[test]
-fn the_job_door_carries_the_resume_to_the_same_step() {
-    let mounts = mounts();
-    let world = world(&mounts, "channel-7-member-u1", true);
-    let mut walked: Vec<Walked> = Vec::new();
-    let mut doors = FakeDoors::new();
-
-    doors.next = Some(parked());
-    let first = tools::call(
-        &mut doors,
-        "run",
-        &json!({ "code_id": 7, "arguments": { "which": "one" } }),
-        &world,
-        &mut walked,
-    )
-    .expect("the step ran");
-    assert_eq!(first, parked(), "a job does not reshape the answer either");
-
-    let answer = tools::call(
-        &mut doors,
-        "run",
-        &json!({
-            "code_id": 7,
-            "arguments": { "resume": { "journal": "AQID", "answers": { "1": 42 } } }
-        }),
-        &world,
-        &mut walked,
-    )
-    .expect("the resumption ran");
-    assert_eq!(answer, json!({ "ok": true }));
-
-    assert_eq!(doors.jobs.len(), 2, "one job per call, as the flag says");
+    assert_eq!(doors.jobs.len(), 2, "one job per call: the park, then the answer");
     let op = |job: &Value| job["ops"][0]["call"].clone();
     assert_eq!(
         op(&doors.jobs[0])["executor"], op(&doors.jobs[1])["executor"],
-        "the same mount, so the same executor on both sides of the wait"
+        "the SAME mount serves both, and the session is the key"
+    );
+    assert_eq!(op(&doors.jobs[1])["executor"], "exec-node/channel-7-member-u1");
+    assert_eq!(
+        op(&doors.jobs[1])["args"]["code"], op(&doors.jobs[0])["args"]["code"],
+        "the program is an input of every call: nothing of it survived the realm"
     );
     assert_eq!(
         op(&doors.jobs[1])["args"]["args"]["resume"]["journal"], "AQID",
-        "the resume rides the op's arguments: {}",
+        "the journal the wait handed out is what the second call carries back: {}",
         op(&doors.jobs[1])["args"]
     );
     assert_eq!(
-        op(&doors.jobs[1])["args"]["code"], op(&doors.jobs[0])["args"]["code"],
-        "the program travels again: the realm that ran it is gone"
+        op(&doors.jobs[1])["args"]["args"]["resume"]["answers"]["1"], 42,
+        "and the person's answer with it"
     );
     assert!(
         op(&doors.jobs[0])["args"]["args"].get("resume").is_none(),
-        "and the first job never mentions one"
+        "the first call asked nothing about resuming"
     );
 }

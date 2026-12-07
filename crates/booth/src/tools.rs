@@ -16,9 +16,11 @@
 //! stable prefix, so the same bytes ride every turn.
 //!
 //! Two kinds of door, one dispatch: [`Doors`] is the seam. The turn owns the
-//! implementation (HTTP for k10r, `ctx.invoke` for a mount); this module owns
+//! implementation (HTTP for k10r, `ctx.dispatch` for code); this module owns
 //! the list, the argument reading and the error vocabulary, which is what the
-//! tests pin.
+//! tests pin. There is ONE way to run code — a job at the realm's door — because
+//! two ways is two behaviours, and the one that is travelled less is the one that
+//! breaks (ADR-0019 §5).
 
 use serde_json::{json, Value};
 
@@ -508,13 +510,10 @@ pub trait Doors {
     /// a snapshot replaces the previous one, it does not append to it.
     fn put(&mut self, url: &str, body: &Value) -> Result<Value, String>;
     fn get(&mut self, url: &str) -> Result<Value, String>;
-    /// `ctx.invoke(type_name, key, "execute", args)` — `execute` is the entry
-    /// CONVENTION every runner serves (ADR-0001 §1), never a lookup.
-    fn mount(&mut self, type_name: &str, key: &str, args: Value) -> Result<Value, String>;
     /// `ctx.dispatch(job)` — hand the realm a job and read the `JobOutcome`
-    /// (aura ADR-0056). A whole turn travels this way once the migration's flag
-    /// is on (gravity ADR-0019 §5): the realm owns the realm, the order and the
-    /// destroy, and what comes back says what each op answered.
+    /// (aura ADR-0056). EVERY code execution travels this way: the realm owns the
+    /// realm, the order and the destroy, and what comes back says what each op
+    /// answered. There is no second door, by decision (ADR-0019 §5).
     fn dispatch(&mut self, job: Value) -> Result<Value, String>;
 }
 
@@ -548,11 +547,6 @@ pub struct World<'a> {
     /// work (ADR-0003 §3); an empty table means nothing is bound, which is the
     /// ordinary case.
     pub ends_on: &'a std::collections::BTreeMap<u64, Vec<String>>,
-    /// Run each call as a one-op JOB through `ctx.dispatch` instead of calling
-    /// the mount directly (ADR-0019 §5 step 2: assemble, run, compare). Off
-    /// until a deployment says otherwise, because the two paths must agree
-    /// before the old one leaves.
-    pub dispatch: bool,
 }
 
 impl World<'_> {
@@ -1062,11 +1056,18 @@ fn dispatch_round(
         world.session,
         &steps,
     );
-    let outcome = doors.dispatch(job)?;
+    // A door that refuses the whole round refuses every op in it. That is still an
+    // ANSWER per step, not a failed turn: the run's log is the one thing a failure
+    // must not lose, so a budget edge can count the attempt and a resumed run knows
+    // where it stopped (ADR-0003 §3).
+    let outcome = doors.dispatch(job);
 
     let mut results = Vec::with_capacity(parts.len());
     for (index, part) in parts.into_iter().enumerate() {
-        let value = crate::job::op_value(&outcome, index);
+        let value = match &outcome {
+            Ok(outcome) => crate::job::op_value(outcome, index),
+            Err(reason) => Err(format!("step {index} never reached the door: {reason}")),
+        };
         if value.is_ok() {
             touch(doors, store_url, "code", scope, part.code_id, "success");
         }
@@ -1100,15 +1101,13 @@ fn drive(
         // there is nothing left to wait for between them.
         let mut calls: Vec<(u64, Value)> = Vec::new();
         let mut keys: Vec<(String, u32, u32)> = Vec::new();
-        if world.dispatch {
-            for activation in &readiness.ready {
-                let Some(step) = plan.step(&activation.step) else {
-                    continue;
-                };
-                if let schematic::Kind::Call { code: Some(code_id), .. } = &step.kind {
-                    calls.push((*code_id, serde_json::to_value(&activation.inputs).unwrap_or(Value::Null)));
-                    keys.push((activation.step.clone(), activation.pass, activation.attempt));
-                }
+        for activation in &readiness.ready {
+            let Some(step) = plan.step(&activation.step) else {
+                continue;
+            };
+            if let schematic::Kind::Call { code: Some(code_id), .. } = &step.kind {
+                calls.push((*code_id, serde_json::to_value(&activation.inputs).unwrap_or(Value::Null)));
+                keys.push((activation.step.clone(), activation.pass, activation.attempt));
             }
         }
         let answered = if calls.is_empty() {
@@ -1131,8 +1130,8 @@ fn drive(
                 // values, not the plan's paths).
                 schematic::Kind::Call { code: Some(code_id), .. } => {
                     let inputs = json!(activation.inputs);
-                    // The round already ran this call when the door is the road;
-                    // otherwise it runs here, on its mount, as before.
+                    // The round already ran this call at the door; a call the round
+                    // did not carry (no code row, or nothing to send) runs here.
                     let key = (activation.step.clone(), activation.pass, activation.attempt);
                     let attempt = match ran.remove(&key) {
                         Some(attempt) => attempt,
@@ -1637,44 +1636,34 @@ fn run_one(
     // attempt is counted before the node is asked to run anything, and the
     // success is the second record — so `calls > ok` is what a reader looks for.
     touch(doors, store_url, "code", scope, code_id, "attempt");
-    // Two doors, one answer. `run_one` is the caller-side seam where the job
-    // envelope replaces the direct mount call (ADR-0019 §5 step 2), so the flag
-    // lives here and nowhere else: every tool that runs code — `run`, a plan's
-    // step — takes the same road.
+    // One door, one answer: every tool that runs code — `run`, a plan's step —
+    // assembles the same one-op job here and nowhere else (ADR-0019 §5).
     // THE RETURN TRIP OF A WAIT (ADR-0019 §6 step 4a): the same step, carrying the
     // journal a parked call handed out and the answers that came back. The program
     // travels again because nothing of the run survived its realm; the mount is the
     // one the deployment declares for this language, as always.
     let resumed = arguments.get("resume");
-    let value = if world.dispatch {
-        let id = format!("gravity-{who}-{code_id}-{}", walked.len());
-        let step = crate::job::Step {
-            mount: &mount,
-            language: language_of(&code),
-            source: &source,
-            args: arguments,
-        };
-        let job = match resumed {
-            Some(resume) => {
-                let journal = resume
-                    .get("journal")
-                    .and_then(Value::as_str)
-                    .ok_or("resume: `journal` is required — it is what the parked call answered with")?;
-                let answers = resume.get("answers").cloned().unwrap_or_else(|| json!({}));
-                crate::job::resume_step(&id, world.session, &step, journal, &answers)
-            }
-            None => crate::job::one_turn(&id, world.session, &[step]),
-        };
-        doors
-            .dispatch(job)
-            .and_then(|outcome| crate::job::op_value(&outcome, 0))
-    } else {
-        doors.mount(
-            &mount,
-            world.session,
-            json!({ "code": source, "args": arguments }),
-        )
+    let id = format!("gravity-{who}-{code_id}-{}", walked.len());
+    let step = crate::job::Step {
+        mount: &mount,
+        language: language_of(&code),
+        source: &source,
+        args: arguments,
     };
+    let job = match resumed {
+        Some(resume) => {
+            let journal = resume
+                .get("journal")
+                .and_then(Value::as_str)
+                .ok_or("resume: `journal` is required — it is what the parked call answered with")?;
+            let answers = resume.get("answers").cloned().unwrap_or_else(|| json!({}));
+            crate::job::resume_step(&id, world.session, &step, journal, &answers)
+        }
+        None => crate::job::one_turn(&id, world.session, &[step]),
+    };
+    let value = doors
+        .dispatch(job)
+        .and_then(|outcome| crate::job::op_value(&outcome, 0));
     if value.is_ok() {
         touch(doors, store_url, "code", scope, code_id, "success");
     }
@@ -1956,12 +1945,9 @@ mod tests {
         posts: Vec<(String, Value)>,
         puts: Vec<(String, Value)>,
         gets: Vec<String>,
-        mounts: Vec<(String, String, Value)>,
         answers: Vec<(String, Value)>,
-        mount_error: Option<String>,
-        /// Jobs handed to the door (ADR-0019 §5 step 2) and how it answered —
-        /// default: a one-op outcome saying the step ran, the same value the
-        /// direct mount door answers.
+        /// Jobs handed to the door and how it answered — default: a one-op
+        /// outcome saying the step ran.
         dispatches: Vec<Value>,
         dispatch_error: Option<String>,
         dispatch_answer: Option<Value>,
@@ -1980,11 +1966,6 @@ mod tests {
         /// not paper over.
         fn losing_writes(mut self, conflicts: usize) -> Self {
             self.put_conflicts = conflicts;
-            self
-        }
-
-        fn refusing_the_run(mut self, reason: &str) -> Self {
-            self.mount_error = Some(reason.to_string());
             self
         }
 
@@ -2018,15 +1999,6 @@ mod tests {
                 .ok_or_else(|| format!("{url}: no canned answer"))
         }
 
-        fn mount(&mut self, type_name: &str, key: &str, args: Value) -> Result<Value, String> {
-            self.mounts
-                .push((type_name.to_string(), key.to_string(), args));
-            match &self.mount_error {
-                Some(reason) => Err(reason.clone()),
-                None => Ok(json!({ "ran": true })),
-            }
-        }
-
         fn dispatch(&mut self, job: Value) -> Result<Value, String> {
             self.dispatches.push(job);
             if let Some(reason) = &self.dispatch_error {
@@ -2042,7 +2014,7 @@ mod tests {
     static NOTHING_BOUND: std::collections::BTreeMap<u64, Vec<String>> =
         std::collections::BTreeMap::new();
 
-    /// A node that does not answer: the mount fails, every other door passes
+    /// A door that does not answer: the job fails, every other door passes
     /// through to the recorder underneath.
     struct Broken(Recorder);
 
@@ -2056,11 +2028,8 @@ mod tests {
         fn get(&mut self, url: &str) -> Result<Value, String> {
             self.0.get(url)
         }
-        fn mount(&mut self, _type_name: &str, _key: &str, _args: Value) -> Result<Value, String> {
+        fn dispatch(&mut self, _job: Value) -> Result<Value, String> {
             Err("the node did not answer".into())
-        }
-        fn dispatch(&mut self, job: Value) -> Result<Value, String> {
-            self.0.dispatch(job)
         }
     }
 
@@ -2072,7 +2041,6 @@ mod tests {
             session,
             channel: Some(7),
             ends_on: &NOTHING_BOUND,
-            dispatch: false,
         }
     }
 
@@ -2161,8 +2129,7 @@ mod tests {
                 { "op": 1, "result": { "result": "done", "value": { "v": 2 } } }
             ]
         }));
-        let mut world = world(&mounts, "s-2");
-        world.dispatch = true;
+        let world = world(&mounts, "s-2");
 
         let value = call(
             &mut doors,
@@ -2180,7 +2147,7 @@ mod tests {
         assert_eq!(ops[1]["call"]["args"]["code"], "b()");
         assert_eq!(ops[0]["call"]["args"]["args"], json!({ "who": "me" }));
         assert_eq!(ops[1]["call"]["args"]["args"], json!({ "who": "you" }));
-        assert!(doors.mounts.is_empty(), "no direct mount call: {:?}", doors.mounts);
+
 
         // Both steps are in the run's log, each with the answer its own op gave.
         // (The `end` step appears once per edge into it — the plan's own
@@ -2206,8 +2173,10 @@ mod tests {
         let mounts = python_mount();
         let mut doors = Recorder::default()
             .answering("/skills/37/9", json!({ "steps": PLAN }))
-            .answering("/code/37/7", json!({ "language": "python", "source": "fetch()" }))
-            .refusing_the_run("the node did not answer");
+            .answering("/code/37/7", json!({ "language": "python", "source": "fetch()" }));
+        doors.dispatch_answer = Some(json!({
+            "ops": [{ "op": 0, "result": { "result": "failed", "error": "the node did not answer" } }]
+        }));
         let value = call(
             &mut doors,
             "start",
@@ -2658,7 +2627,7 @@ mod tests {
         )
         .expect_err("no mount serves ruby");
         assert!(error.contains("no mount serves `ruby`"), "{error}");
-        assert!(doors.mounts.is_empty(), "nothing ran");
+        assert!(doors.dispatches.is_empty(), "nothing ran");
 
         let mut doors = Recorder::default().answering(
             "/code/37/6",
@@ -2677,7 +2646,7 @@ mod tests {
         )
         .expect_err("`url` is required by the row");
         assert!(error.contains("url"), "{error}");
-        assert!(doors.mounts.is_empty(), "the node was never asked");
+        assert!(doors.dispatches.is_empty(), "the node was never asked");
     }
 
     /// A skill is declared with a PLAN, and the declaration is where a plan is
@@ -3013,7 +2982,6 @@ mod tests {
             session: "s-1",
             channel: Some(7),
             ends_on: &Default::default(),
-            dispatch: false,
         };
         let Err(error) = call(
             &mut doors,
@@ -3294,8 +3262,13 @@ mod tests {
     /// The door that was missing: a script no skill names. `write_code` could put a
     /// row in the store and nothing could run it, so a model could write a tool it
     /// could never use.
+    ///
+    /// THE ONLY WAY TO RUN IT IS A JOB (ADR-0019 §5): the row is read directly — no
+    /// skill, no step — and goes out as a one-op envelope at the realm's door, with
+    /// the mount the row's language picks, the session as the residency key, and the
+    /// script as an argument. The answer the tool returns is the op's own value.
     #[test]
-    fn run_reaches_the_mount_without_a_skill_in_the_way() {
+    fn run_reaches_the_mount_as_a_one_op_job_without_a_skill_in_the_way() {
         let mut doors = Recorder::default().answering(
             "/code/37/4",
             json!({
@@ -3308,44 +3281,6 @@ mod tests {
         let mounts = python_mount();
         let world = world(&mounts, "channel-7");
 
-        call(
-            &mut doors,
-            "run",
-            &json!({ "code_id": 4, "arguments": { "n": [1, 2, 3] } }),
-            &world,
-            &mut Vec::new(),
-        )
-        .expect("the mount answered");
-
-        assert_eq!(
-            doors.gets,
-            vec!["http://mem.test/code/37/4".to_string()],
-            "the row is read directly — no skill, no step"
-        );
-        let (type_name, key, args) = &doors.mounts[0];
-        assert_eq!(type_name, "runner_py", "the row's own language chose the mount");
-        assert_eq!(key, "channel-7");
-        assert_eq!(args["code"], "print(sum(args['n']))");
-        assert_eq!(args["args"]["n"], json!([1, 2, 3]));
-    }
-
-    /// ADR-0019 §5 step 2: with the flag on, the same call goes out as a
-    /// one-op JOB at the realm's door, and the answer read back is the op's
-    /// value — the mount door is not used at all.
-    #[test]
-    fn a_run_with_the_flag_on_is_a_one_op_job_at_the_door() {
-        let mut doors = Recorder::default().answering(
-            "/code/37/4",
-            json!({
-                "language": "python",
-                "parameters": "{}",
-                "source": "print(sum(args['n']))",
-            }),
-        );
-        let mounts = python_mount();
-        let mut world = world(&mounts, "channel-7");
-        world.dispatch = true;
-
         let value = call(
             &mut doors,
             "run",
@@ -3355,20 +3290,21 @@ mod tests {
         )
         .expect("the door answered");
 
-        assert!(
-            doors.mounts.is_empty(),
-            "the direct mount door was not used: {:?}",
-            doors.mounts
+        assert_eq!(
+            doors.gets,
+            vec!["http://mem.test/code/37/4".to_string()],
+            "the row is read directly — no skill, no step"
         );
         let job = doors.dispatches.first().expect("one job went out");
-        assert_eq!(job["ops"][0]["call"]["executor"], "runner_py/channel-7");
+        assert_eq!(job["ops"][0]["call"]["executor"], "runner_py/channel-7",
+                   "the row's own language chose the mount, the session is the key");
         assert_eq!(job["ops"][0]["call"]["entry"], "execute");
         assert_eq!(job["ops"][0]["call"]["args"]["code"], "print(sum(args['n']))");
         assert_eq!(job["ops"][0]["call"]["args"]["args"]["n"], json!([1, 2, 3]));
         assert_eq!(
             value,
             json!({ "ran": true }),
-            "the tool's answer is the op's value, returned exactly as a mount's answer is: {value}"
+            "the tool's answer is the op's value, returned exactly as a mount's answer was: {value}"
         );
     }
 
@@ -3383,8 +3319,7 @@ mod tests {
             )
             .refusing_the_door("op 0 names booth type `runner_py`, which the job does not declare");
         let mounts = python_mount();
-        let mut world = world(&mounts, "channel-7");
-        world.dispatch = true;
+        let world = world(&mounts, "channel-7");
 
         let why = call(
             &mut doors,
@@ -3443,7 +3378,7 @@ mod tests {
         .expect_err("nothing serves steel here");
         assert!(err.contains("no mount serves `steel`"), "{err}");
         assert!(err.contains("python"), "the error names what IS declared: {err}");
-        assert!(doors.mounts.is_empty(), "no node was asked to run anything");
+        assert!(doors.dispatches.is_empty(), "no node was asked to run anything");
     }
 
     #[test]
@@ -3464,7 +3399,7 @@ mod tests {
         .expect_err("the row says `n` is required");
         assert!(err.starts_with("run: "), "{err}");
         assert!(err.contains('n'), "{err}");
-        assert!(doors.mounts.is_empty(), "the refusal happens before the node");
+        assert!(doors.dispatches.is_empty(), "the refusal happens before the node");
     }
 
     /// The filing rule (k10r ADR-0016 as re-cut): one report per step that

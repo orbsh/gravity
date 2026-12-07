@@ -1377,7 +1377,6 @@ fn turn(
             session: &session,
             channel: Some(turn.channel_id),
             ends_on: &ends_on,
-            dispatch: dispatch_flag(),
         };
         let content = {
             let mut doors = VenueDoors { ctx: &mut *ctx };
@@ -1471,8 +1470,7 @@ fn turn(
                 session: &session,
                 channel: Some(turn.channel_id),
                 ends_on: &ends_on,
-                dispatch: dispatch_flag(),
-            };
+                };
             // The waiting requests of a run that stopped on a person, captured
             // inside the call (where the answer is in hand) and emitted after the
             // ctx borrow ends.
@@ -2706,7 +2704,6 @@ fn answer(ctx: &mut Ctx, envelope: &Value) -> anyhow::Result<Value> {
         session: &member,
         channel: None,
         ends_on: &ends_on,
-        dispatch: dispatch_flag(),
     };
     let value = {
         let mut doors = VenueDoors { ctx };
@@ -2945,9 +2942,15 @@ fn stream_failure(envelope: &Value, what: &str) -> anyhow::Error {
 }
 
 /// The turn's two doors (tools.rs's `Doors` seam): k10r over HTTP — data
-/// access, ADR-0007 as revised — and a node mount over the ctx — code
-/// execution, ADR-0001. The turn is the only place both exist, which is why
+/// access, ADR-0007 as revised — and the realm's job door over the ctx — code
+/// execution, ADR-0019 §5. The turn is the only place both exist, which is why
 /// the implementation lives here and the list does not.
+///
+/// Code has ONE door. The direct `ctx.invoke` on a mount left with ADR-0019 §5
+/// step 2's flag: it was kept only until the two paths could be seen to agree on
+/// a live deployment, and they did (2026-12-07). A second way to run a row is a
+/// second set of behaviours, and the one travelled less is the one that breaks —
+/// that is exactly what the comparison found.
 struct VenueDoors<'c, 'i> {
     ctx: &'c mut Ctx<'i>,
 }
@@ -2965,14 +2968,6 @@ impl Doors for VenueDoors<'_, '_> {
         get_json(url)
     }
 
-    fn mount(&mut self, type_name: &str, key: &str, args: Value) -> Result<Value, String> {
-        // `execute` is the entry convention every runner serves (ADR-0001 §1),
-        // never a lookup: the mount's source is the runner, the code is data.
-        self.ctx
-            .invoke(type_name, key, "execute", args)
-            .map_err(|e| format!("mount `{type_name}`: {e}"))
-    }
-
     fn dispatch(&mut self, job: Value) -> Result<Value, String> {
         // The realm's door (aura ADR-0056): it mints a realm of its own, runs
         // the ops in order, destroys it, and answers what each op said.
@@ -2980,15 +2975,6 @@ impl Doors for VenueDoors<'_, '_> {
             .dispatch(job)
             .map_err(|e| format!("dispatch: {e}"))
     }
-}
-
-/// ADR-0019 §5 step 2's flag: assemble a one-op job per call and let the realm
-/// run it, instead of calling the mount in this process. Off unless the
-/// deployment says `GRAVITY_DISPATCH=1` — the two paths must be seen to agree
-/// before the old one leaves, and a deployment that has not looked yet keeps
-/// the door it knows.
-fn dispatch_flag() -> bool {
-    std::env::var("GRAVITY_DISPATCH").is_ok_and(|v| v == "1")
 }
 
 /// THE CONVERSATION IS THE PERSON'S, and this engine opens it.
