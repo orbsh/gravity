@@ -89,7 +89,7 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 
 - **这一步的回程在门的接缝上有见证**：`crates/booth/tests/park_resume.rs` 跑一次 `run`，门答出载体那个挂起值，再用带 `resume` 的同一调用跑第二次 —— 穿过 gravity 的两道门（直接调挂载、以及 job 信封）。它钉住的是 gravity 自己这一半：挂起值原样透传、第二次调用落到**同一个**挂载、**同一份**脚本、journal 在参数里、答案作为那次调用的值回来。
 
-还差的是一个**真节点**的见证（score 的一步挂起、穿过载体，端到端跑两趟）。页面那一半已经不差了：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。这见证改不了的是存储侧：`turnlog_tests` 钉住续跑状态从等待行读回、没在等待的 turn 按名字拒绝、以及同一个 turn 的行在续开的收尾之后仍然在。
+页面那一半已经有见证：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。另一半——**在节点上**挂起并被跑两趟的 score 一步——查下来并不存在：节点的 `ctx.dispatch` 按名字被拒（job 的 realm 是临时的，只有引擎按名字打开的 realm 才有门），其余线上算子都不会等，所以节点上的 run 从不挂起（effector ADR-0008，正因如此被否决）。等待属于 booth：那是 `request` 一步。这些都不改的是存储侧：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。这见证改不了的是存储侧：`turnlog_tests` 钉住续跑状态从等待行读回、没在等待的 turn 按名字拒绝、以及同一个 turn 的行在续开的收尾之后仍然在。
 
 
 ## 后果
