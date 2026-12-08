@@ -1,0 +1,39 @@
+name: gate
+
+# Why this file exists: gravity's gate has been a local script, so a push that
+# broke the workspace or brought a warning in landed green on every remote. The
+# gate is still the one script — this only calls it.
+#
+# Gate 3 (the venue) is SKIPPED here and only here: it wants gravity, prism and
+# krystallizer built plus python3, none of which a runner has. `GATE_VENUE=0`
+# makes the skip loud, so a green CI run never claims the venue passed. The
+# venue stays a local gate until something deals it a deployment.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: rust, with clippy
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "*"
+
+      - name: the gate
+        env:
+          GATE_VENUE: "0"
+        run: nu scripts/gate.nu

@@ -32,10 +32,19 @@ print $"(ansi green_bold)-- gate 3: the venue, end to end(ansi reset)"
 # SMOKE_PAGE=1 is not decoration: without it the renderer leg never runs, and the
 # renderer leg is the only witness that a parked run reaches a page and comes
 # back. A gate that skips it would pass on a broken page half.
-$env.SMOKE_PAGE = "1"
-^bash scripts/smoke-venue.sh
-if $env.LAST_EXIT_CODE != 0 {
-    error make {msg: "the venue gate failed"}
+#
+# GATE_VENUE=0 skips this gate BY NAME, for a machine that has the workspace but
+# not the venue: the smoke wants three binaries (gravity, prism, krystallizer)
+# and python3, and CI has neither. Skipping is loud and says what it skipped, so
+# a green run never implies the venue ran.
+if ($env.GATE_VENUE? | default "1") == "1" {
+    $env.SMOKE_PAGE = "1"
+    ^bash scripts/smoke-venue.sh
+    if $env.LAST_EXIT_CODE != 0 {
+        error make {msg: "the venue gate failed"}
+    }
+} else {
+    print "   skipped by GATE_VENUE=0: the venue needs gravity, prism and krystallizer built, and python3"
 }
 
 print $"(ansi green_bold)-- all gates passed(ansi reset)"
