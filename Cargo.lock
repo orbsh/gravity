@@ -1716,7 +1716,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gravity-booth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2878,8 +2878,8 @@ dependencies = [
 
 [[package]]
 name = "okm-core"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "fjall",
  "getrandom 0.3.4",
@@ -2897,8 +2897,8 @@ dependencies = [
 
 [[package]]
 name = "okm-derive"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -2908,8 +2908,8 @@ dependencies = [
 
 [[package]]
 name = "okm-entry"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-core",
  "serde_json",
@@ -2917,8 +2917,8 @@ dependencies = [
 
 [[package]]
 name = "okm-lake"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "arrow",
  "bytes",
@@ -2936,16 +2936,16 @@ dependencies = [
 
 [[package]]
 name = "okm-query"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-core",
 ]
 
 [[package]]
 name = "okm-steel"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -2958,8 +2958,8 @@ dependencies = [
 
 [[package]]
 name = "okm-value"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "indexmap 2.14.2",
  "serde",
@@ -2967,16 +2967,16 @@ dependencies = [
 
 [[package]]
 name = "okm-vector"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 dependencies = [
  "okm-core",
 ]
 
 [[package]]
 name = "okm-wire"
-version = "0.1.0"
-source = "git+https://github.com/orbsh/okm?branch=main#2b75d1f0308ab9fc36955a6a1fb12c27f8a16880"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/okm?branch=main#24dc5d171bf1f5ef1b3fc5a60a157dfe63b35ae7"
 
 [[package]]
 name = "once_cell"
