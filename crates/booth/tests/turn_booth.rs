@@ -258,6 +258,7 @@ async fn boot_bare() -> (Engine, Seen) {
                     resolution: RouteResolution::Singleton,
                     wildcard: true,
                     auth: false,
+                    delivery: aura_booth::Delivery::Durable,
                 },
                 ReceiveDecl {
                     event: "turn.delta".into(),
@@ -265,6 +266,7 @@ async fn boot_bare() -> (Engine, Seen) {
                     resolution: RouteResolution::Singleton,
                     wildcard: false,
                     auth: false,
+                    delivery: aura_booth::Delivery::Durable,
                 },
             ],
             concurrency: aura_booth::Concurrency::Queued,
