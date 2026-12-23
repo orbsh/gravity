@@ -358,7 +358,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "aura-booth"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#5130d38472d2385bb8fb5649bed7eb0b41e192c5"
+source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
 dependencies = [
  "anyhow",
  "induction-protocol",
@@ -370,7 +370,7 @@ dependencies = [
 [[package]]
 name = "aura-config"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#5130d38472d2385bb8fb5649bed7eb0b41e192c5"
+source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
 dependencies = [
  "knus",
  "miette",
@@ -381,7 +381,7 @@ dependencies = [
 [[package]]
 name = "aura-engine"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#5130d38472d2385bb8fb5649bed7eb0b41e192c5"
+source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -402,7 +402,7 @@ dependencies = [
 [[package]]
 name = "aura-realm"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#5130d38472d2385bb8fb5649bed7eb0b41e192c5"
+source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1281,7 +1281,7 @@ checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 [[package]]
 name = "effector-config"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/effector?branch=main#1ead8be2690cfebb30fdb970e137070a541ca6a3"
+source = "git+https://github.com/orbsh/effector?branch=main#f9fe357d4d2b53d449944c68e43ce310e9a648db"
 dependencies = [
  "serde",
 ]
@@ -1289,12 +1289,11 @@ dependencies = [
 [[package]]
 name = "effector-protocol"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/effector?branch=main#1ead8be2690cfebb30fdb970e137070a541ca6a3"
+source = "git+https://github.com/orbsh/effector?branch=main#f9fe357d4d2b53d449944c68e43ce310e9a648db"
 dependencies = [
  "acc",
  "acc_derive",
  "anyhow",
- "ciborium",
  "induction-protocol",
  "serde",
  "serde_json",
@@ -1303,7 +1302,7 @@ dependencies = [
 [[package]]
 name = "effector-runtime"
 version = "0.2.0"
-source = "git+https://github.com/orbsh/effector?branch=main#1ead8be2690cfebb30fdb970e137070a541ca6a3"
+source = "git+https://github.com/orbsh/effector?branch=main#f9fe357d4d2b53d449944c68e43ce310e9a648db"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
