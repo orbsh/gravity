@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "acc"
-version = "0.10.3"
-source = "git+https://github.com/orbsh/acc?branch=main#46b340dd9cc2bbd15721da6a6cfabf2975f5002c"
+version = "0.10.4"
+source = "git+https://github.com/orbsh/acc?branch=main#0359e4fa7149af79d248ccf2eeb603460ba1fd93"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -2977,7 +2977,7 @@ dependencies = [
 [[package]]
 name = "okm-core"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "acc",
  "fjall",
@@ -2997,7 +2997,7 @@ dependencies = [
 [[package]]
 name = "okm-derive"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -3008,7 +3008,7 @@ dependencies = [
 [[package]]
 name = "okm-entry"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "okm-core",
  "serde_json",
@@ -3017,7 +3017,7 @@ dependencies = [
 [[package]]
 name = "okm-lake"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "arrow",
  "bytes",
@@ -3036,7 +3036,7 @@ dependencies = [
 [[package]]
 name = "okm-query"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "okm-core",
 ]
@@ -3044,7 +3044,7 @@ dependencies = [
 [[package]]
 name = "okm-steel"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -3058,7 +3058,7 @@ dependencies = [
 [[package]]
 name = "okm-value"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "indexmap 2.15.0",
  "serde",
@@ -3067,7 +3067,7 @@ dependencies = [
 [[package]]
 name = "okm-vector"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 dependencies = [
  "okm-core",
 ]
@@ -3075,7 +3075,7 @@ dependencies = [
 [[package]]
 name = "okm-wire"
 version = "0.6.2"
-source = "git+https://github.com/orbsh/okm?branch=main#9c96de9fd195549f566b7dc607428567cd46c8fb"
+source = "git+https://github.com/orbsh/okm?branch=main#d4344fae5bd41e0f49904a9d81b4519cf66514f2"
 
 [[package]]
 name = "once_cell"
