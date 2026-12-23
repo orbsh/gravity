@@ -357,8 +357,8 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "aura-booth"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/aura?branch=main#fbe26be9e259b8d3316d7332f032f6b07e587b80"
 dependencies = [
  "anyhow",
  "induction-protocol",
@@ -369,8 +369,8 @@ dependencies = [
 
 [[package]]
 name = "aura-config"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/aura?branch=main#fbe26be9e259b8d3316d7332f032f6b07e587b80"
 dependencies = [
  "knus",
  "miette",
@@ -380,8 +380,8 @@ dependencies = [
 
 [[package]]
 name = "aura-engine"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/aura?branch=main#fbe26be9e259b8d3316d7332f032f6b07e587b80"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -401,8 +401,8 @@ dependencies = [
 
 [[package]]
 name = "aura-realm"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/aura?branch=main#67cf79f1ac984d4603cd9eaf8181926d17c26b79"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/aura?branch=main#fbe26be9e259b8d3316d7332f032f6b07e587b80"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1280,16 +1280,16 @@ checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 
 [[package]]
 name = "effector-config"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/effector?branch=main#f9fe357d4d2b53d449944c68e43ce310e9a648db"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/effector?branch=main#19ac273e223e4799cde47a015310fbd7b9653fa0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "effector-protocol"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/effector?branch=main#f9fe357d4d2b53d449944c68e43ce310e9a648db"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/effector?branch=main#19ac273e223e4799cde47a015310fbd7b9653fa0"
 dependencies = [
  "acc",
  "acc_derive",
@@ -1301,8 +1301,8 @@ dependencies = [
 
 [[package]]
 name = "effector-runtime"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/effector?branch=main#f9fe357d4d2b53d449944c68e43ce310e9a648db"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/effector?branch=main#19ac273e223e4799cde47a015310fbd7b9653fa0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1799,7 +1799,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gravity-booth"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1840,7 +1840,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-config"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
