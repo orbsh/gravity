@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "acc"
-version = "0.10.5"
-source = "git+https://github.com/orbsh/acc?branch=main#824886b5b73bb43f3a00686611073c29062971f5"
+version = "0.10.6"
+source = "git+https://github.com/orbsh/acc?branch=main#b036fd07a7e2fc0dbb998d189c7d07d207241214"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -13,8 +13,8 @@ dependencies = [
 
 [[package]]
 name = "acc_derive"
-version = "0.10.5"
-source = "git+https://github.com/orbsh/acc?branch=main#824886b5b73bb43f3a00686611073c29062971f5"
+version = "0.10.6"
+source = "git+https://github.com/orbsh/acc?branch=main#b036fd07a7e2fc0dbb998d189c7d07d207241214"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -357,8 +357,8 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "aura-booth"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/aura?branch=main#3bbe6ac0f98f1af4dd322e991db596e8c0073a64"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
 dependencies = [
  "anyhow",
  "induction-protocol",
@@ -369,8 +369,8 @@ dependencies = [
 
 [[package]]
 name = "aura-config"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/aura?branch=main#3bbe6ac0f98f1af4dd322e991db596e8c0073a64"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
 dependencies = [
  "knus",
  "miette",
@@ -380,8 +380,8 @@ dependencies = [
 
 [[package]]
 name = "aura-engine"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/aura?branch=main#3bbe6ac0f98f1af4dd322e991db596e8c0073a64"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -401,8 +401,8 @@ dependencies = [
 
 [[package]]
 name = "aura-realm"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/aura?branch=main#3bbe6ac0f98f1af4dd322e991db596e8c0073a64"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1280,16 +1280,16 @@ checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 
 [[package]]
 name = "effector-config"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/effector?branch=main#d548c3651e49abf045536d74035e64b89cd846be"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/effector?branch=main#2f9e0d512da891b0cf95388ee2e96683a35a200b"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "effector-protocol"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/effector?branch=main#d548c3651e49abf045536d74035e64b89cd846be"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/effector?branch=main#2f9e0d512da891b0cf95388ee2e96683a35a200b"
 dependencies = [
  "acc",
  "acc_derive",
@@ -1301,8 +1301,8 @@ dependencies = [
 
 [[package]]
 name = "effector-runtime"
-version = "0.3.0"
-source = "git+https://github.com/orbsh/effector?branch=main#d548c3651e49abf045536d74035e64b89cd846be"
+version = "0.4.0"
+source = "git+https://github.com/orbsh/effector?branch=main#2f9e0d512da891b0cf95388ee2e96683a35a200b"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1799,7 +1799,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gravity-booth"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1840,7 +1840,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-config"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2685,8 +2685,8 @@ dependencies = [
 
 [[package]]
 name = "mem-core"
-version = "0.1.3"
-source = "git+https://github.com/orbsh/krystallizer?branch=main#300936fbf5c58829092f3f40e0b1ef899fe481c4"
+version = "0.1.4"
+source = "git+https://github.com/orbsh/krystallizer?branch=main#ffc4901f20241a9175c36b6831c3b35c0d1e35c1"
 dependencies = [
  "arrow",
  "bytes",
@@ -2710,8 +2710,8 @@ dependencies = [
 
 [[package]]
 name = "mem-server"
-version = "0.1.3"
-source = "git+https://github.com/orbsh/krystallizer?branch=main#300936fbf5c58829092f3f40e0b1ef899fe481c4"
+version = "0.1.4"
+source = "git+https://github.com/orbsh/krystallizer?branch=main#ffc4901f20241a9175c36b6831c3b35c0d1e35c1"
 dependencies = [
  "axum",
  "fjall",
@@ -2988,8 +2988,8 @@ dependencies = [
 
 [[package]]
 name = "okm-core"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "acc",
  "fjall",
@@ -3008,8 +3008,8 @@ dependencies = [
 
 [[package]]
 name = "okm-derive"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -3019,8 +3019,8 @@ dependencies = [
 
 [[package]]
 name = "okm-entry"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "okm-core",
  "serde_json",
@@ -3028,8 +3028,8 @@ dependencies = [
 
 [[package]]
 name = "okm-lake"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "arrow",
  "bytes",
@@ -3047,16 +3047,16 @@ dependencies = [
 
 [[package]]
 name = "okm-query"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "okm-core",
 ]
 
 [[package]]
 name = "okm-steel"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -3069,8 +3069,8 @@ dependencies = [
 
 [[package]]
 name = "okm-value"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "acc",
  "indexmap 2.15.0",
@@ -3079,16 +3079,16 @@ dependencies = [
 
 [[package]]
 name = "okm-vector"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 dependencies = [
  "okm-core",
 ]
 
 [[package]]
 name = "okm-wire"
-version = "0.6.3"
-source = "git+https://github.com/orbsh/okm?branch=main#11877acbd42ecac4f9edfcb832cb804e301aa5e0"
+version = "0.6.4"
+source = "git+https://github.com/orbsh/okm?branch=main#367c14465a8dd404c2f6a9ad9da7b3bc5bc3025f"
 
 [[package]]
 name = "once_cell"
