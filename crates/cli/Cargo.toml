@@ -15,7 +15,7 @@ gravity-config = { path = "../config" }
 anyhow.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "io-util", "time", "net"] }
-tokio-tungstenite = { version = "0.24", features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", features = ["handshake"] }
 futures-util = "0.3"
 
 [dev-dependencies]
@@ -29,7 +29,7 @@ serde_json.workspace = true
 # `sync` for the fixture's two faces: the turn connection and the admin page are served
 # concurrently, and the accept loop ends when the turn connection does.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
-tokio-tungstenite = { version = "0.24", features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", features = ["handshake"] }
 futures-util = "0.3"
 
 [lints]

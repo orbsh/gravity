@@ -83,20 +83,20 @@ impl Live {
                 std::thread::sleep(std::time::Duration::from_millis(CONNECT_BACKOFF_MS));
             }
             let resp = ureq::post(&url)
-                .set("Authorization", &format!("Bearer {key}"))
-                .set("Content-Type", "application/json")
-                .send_string(&body.to_string());
+                .header("Authorization", format!("Bearer {key}"))
+                .header("Content-Type", "application/json")
+                .send(body.to_string());
             match resp {
                 Ok(resp) => {
                     return Ok(Self {
                         sse: SseDecoder::new(),
-                        reader: resp.into_reader(),
+                        reader: Box::new(resp.into_body().into_reader()),
                         calls: ToolCallAccumulator::new(),
                         queued: None,
                         usage: None,
                     });
                 }
-                Err(ureq::Error::Status(code, _)) if (400..500).contains(&code) => {
+                Err(ureq::Error::StatusCode(code)) if (400..500).contains(&code) => {
                     anyhow::bail!("llm: endpoint rejected the request ({code})");
                 }
                 Err(e) => {

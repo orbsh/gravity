@@ -232,7 +232,7 @@ async fn send(
     ws: &mut tokio_tungstenite::WebSocketStream<TcpStream>,
     frame: Value,
 ) -> anyhow::Result<()> {
-    ws.send(Message::Text(frame.to_string())).await?;
+    ws.send(Message::Text(frame.to_string().into())).await?;
     Ok(())
 }
 

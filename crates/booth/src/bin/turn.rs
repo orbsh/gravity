@@ -1002,7 +1002,7 @@ fn resume_of(args: &Value, store_url: &str, channel: u64) -> anyhow::Result<Opti
         .call()
         .context("turn: resuming could not read the channel")?;
     let rows: Vec<Value> =
-        serde_json::from_reader(resp.into_reader()).context("turn: bad channel history")?;
+        serde_json::from_reader(resp.into_body().into_reader()).context("turn: bad channel history")?;
     for row in rows.iter().rev() {
         if row
             .get("key")
@@ -1184,7 +1184,7 @@ fn turn(
         .call()
         .context("turn: mem-server session request failed")?;
     let view: Value =
-        serde_json::from_reader(resp.into_reader()).context("turn: bad session projection")?;
+        serde_json::from_reader(resp.into_body().into_reader()).context("turn: bad session projection")?;
 
     // 2. Prompt assembly. The head arrives RENDERED (k10r's own text — no
     // wrapper of ours), the summary is the compression point, and every
@@ -3011,9 +3011,9 @@ fn member_kind(store_url: &str, member: &str) -> anyhow::Result<Option<u8>> {
 fn member_row(store_url: &str, member: &str) -> anyhow::Result<Option<Value>> {
     match ureq::get(&format!("{store_url}/members/{member}")).call() {
         Ok(resp) => Ok(Some(
-            serde_json::from_reader(resp.into_reader()).context("turn: bad member answer")?,
+            serde_json::from_reader(resp.into_body().into_reader()).context("turn: bad member answer")?,
         )),
-        Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
         Err(e) => Err(e).context("turn: asking the store about a member failed"),
     }
 }
@@ -3041,13 +3041,13 @@ fn join_member(
         body["display_name"] = json!(name);
     }
     let resp = ureq::post(&format!("{store_url}/channels/{channel}/members"))
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
+        .header("Content-Type", "application/json")
+        .send(&body.to_string())
         .context("turn: joining a member failed")?;
     anyhow::ensure!(
-        (200..300).contains(&resp.status()),
+        (200..300).contains(&resp.status().as_u16()),
         "turn: joining `{member}` returned {}",
-        resp.status()
+        resp.status().as_u16()
     );
     Ok(())
 }
@@ -3093,7 +3093,7 @@ fn channel_of(store_url: &str, member: &str, memory_scope: u64) -> anyhow::Resul
     .call()
     .with_context(|| format!("turn: asking the store which channels {member} is in failed"))?;
     let rows: Value =
-        serde_json::from_reader(listed.into_reader()).context("turn: bad channel list")?;
+        serde_json::from_reader(listed.into_body().into_reader()).context("turn: bad channel list")?;
     if let Some(open) = rows.as_array().and_then(|rows| {
         rows.iter()
             .find_map(|row| row.get("channel_id").and_then(Value::as_u64))
@@ -3121,7 +3121,7 @@ fn channel_of(store_url: &str, member: &str, memory_scope: u64) -> anyhow::Resul
         .or_else(|e| match e {
             // 204 is what a fresh open answers; a repeat open is the same row, so a body-less
             // answer is success too — the door does not say which, and does not need to.
-            ureq::Error::Status(code, _) if (200..300).contains(&code) => Ok(()),
+            ureq::Error::StatusCode(code) if (200..300).contains(&code) => Ok(()),
             other => Err(format!("turn: opening channel {channel} failed: {other}")),
         })
         .map_err(anyhow::Error::msg)?;
@@ -3132,44 +3132,56 @@ fn channel_of(store_url: &str, member: &str, memory_scope: u64) -> anyhow::Resul
 /// as the error text (a 4xx is the caller's mistake to read, not a turn
 /// failure).
 fn post_json(url: &str, body: &Value) -> Result<Value, String> {
-    match ureq::post(url).send_json(body.clone()) {
-        Ok(resp) => resp
-            .into_json::<Value>()
-            .map_err(|e| format!("{url}: unreadable answer: {e}")),
-        Err(ureq::Error::Status(code, resp)) => {
-            let text = resp.into_string().unwrap_or_default();
-            Err(format!("{url}: HTTP {code}: {text}"))
-        }
-        Err(e) => Err(format!("{url}: {e}")),
+    let resp = ureq::post(url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .send_json(body.clone())
+        .map_err(|e| format!("{url}: {e}"))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        let text = resp.into_body().read_to_string().unwrap_or_default();
+        return Err(format!("{url}: HTTP {status}: {text}"));
     }
+    resp.into_body()
+        .read_json::<Value>()
+        .map_err(|e| format!("{url}: unreadable answer: {e}"))
 }
 
 /// One PUT to k10r — the run snapshot, replaced whole.
 fn put_json(url: &str, body: &Value) -> Result<Value, String> {
-    match ureq::put(url).send_json(body.clone()) {
-        Ok(resp) => resp
-            .into_json::<Value>()
-            .map_err(|e| format!("{url}: unreadable answer: {e}")),
-        Err(ureq::Error::Status(code, resp)) => {
-            let text = resp.into_string().unwrap_or_default();
-            Err(format!("{url}: HTTP {code}: {text}"))
-        }
-        Err(e) => Err(format!("{url}: {e}")),
+    let resp = ureq::put(url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .send_json(body.clone())
+        .map_err(|e| format!("{url}: {e}"))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        let text = resp.into_body().read_to_string().unwrap_or_default();
+        return Err(format!("{url}: HTTP {status}: {text}"));
     }
+    resp.into_body()
+        .read_json::<Value>()
+        .map_err(|e| format!("{url}: unreadable answer: {e}"))
 }
 
 /// One GET from k10r — the skill row and the code row a step names.
 fn get_json(url: &str) -> Result<Value, String> {
-    match ureq::get(url).call() {
-        Ok(resp) => resp
-            .into_json::<Value>()
-            .map_err(|e| format!("{url}: unreadable answer: {e}")),
-        Err(ureq::Error::Status(code, resp)) => {
-            let text = resp.into_string().unwrap_or_default();
-            Err(format!("{url}: HTTP {code}: {text}"))
-        }
-        Err(e) => Err(format!("{url}: {e}")),
+    let resp = ureq::get(url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .map_err(|e| format!("{url}: {e}"))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        let text = resp.into_body().read_to_string().unwrap_or_default();
+        return Err(format!("{url}: HTTP {status}: {text}"));
     }
+    resp.into_body()
+        .read_json::<Value>()
+        .map_err(|e| format!("{url}: unreadable answer: {e}"))
 }
 
 /// A tail operation's branch while it is live: which operation it is, its
@@ -3354,7 +3366,7 @@ fn wake_one(ctx: &mut Ctx, tag: &str) -> anyhow::Result<Value> {
         .call()
         .context("wake: mem-server session request failed")?;
     let view: Value =
-        serde_json::from_reader(resp.into_reader()).context("wake: bad session projection")?;
+        serde_json::from_reader(resp.into_body().into_reader()).context("wake: bad session projection")?;
     if !wants_compress(&view) {
         // The span closed (or was never open): the wake did its job by asking.
         return Ok(json!({ "woke": false }));
@@ -3681,11 +3693,11 @@ fn land_review(landing: &Landing, facts: &[Value]) {
     let scope = landing.memory_scope;
     let url = format!("{}/memories/{scope}", landing.store_url);
     match ureq::post(&url)
-        .set("Content-Type", "application/json")
+        .header("Content-Type", "application/json")
         .send_json(Value::Array(facts.to_vec()))
     {
-        Ok(resp) if (200..300).contains(&resp.status()) => {}
-        Ok(resp) => eprintln!("[gravity-turn] review door answered {}", resp.status()),
+        Ok(resp) if (200..300).contains(&resp.status().as_u16()) => {}
+        Ok(resp) => eprintln!("[gravity-turn] review door answered {}", resp.status().as_u16()),
         Err(e) => eprintln!("[gravity-turn] review door failed: {e}"),
     }
 }
@@ -3708,11 +3720,11 @@ fn land_summary(landing: &Landing, summary: &str, suggested: Option<Pointer>) {
         body["suggested_sub"] = json!(point.sub);
     }
     match ureq::post(&url)
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
+        .header("Content-Type", "application/json")
+        .send(&body.to_string())
     {
-        Ok(resp) if (200..300).contains(&resp.status()) => {}
-        Ok(resp) => eprintln!("[gravity-turn] checkpoint door answered {}", resp.status()),
+        Ok(resp) if (200..300).contains(&resp.status().as_u16()) => {}
+        Ok(resp) => eprintln!("[gravity-turn] checkpoint door answered {}", resp.status().as_u16()),
         Err(e) => eprintln!("[gravity-turn] checkpoint door failed: {e}"),
     }
 }
@@ -3882,8 +3894,8 @@ impl<'a> TurnLog<'a> {
         // transcript. Idempotent (a member is a row in ns 42), so one call per turn costs a write
         // and saves every later reader a `member-<uuid>` bracket.
         let joined = ureq::post(&format!("{store_url}/channels/{channel}/members"))
-            .set("Content-Type", "application/json")
-            .send_string(
+            .header("Content-Type", "application/json")
+            .send(
                 &json!({
                     "member_id": gravity_core::AGENT_MEMBER,
                     "display_name": gravity_core::AGENT_NAME,
@@ -3894,14 +3906,14 @@ impl<'a> TurnLog<'a> {
             )
             .context("turn: registering the agent as a member failed")?;
         anyhow::ensure!(
-            (200..300).contains(&joined.status()),
+            (200..300).contains(&joined.status().as_u16()),
             "turn: registering the agent returned {}",
-            joined.status()
+            joined.status().as_u16()
         );
         let url = format!("{store_url}/channels/{channel}/messages");
         let resp = ureq::post(&url)
-            .set("Content-Type", "application/json")
-            .send_string(
+            .header("Content-Type", "application/json")
+            .send(
                 // NO `turn_id`: the omission is what asks the store to mint one.
                 &json!({
                     "ts_ms": ts,
@@ -3917,12 +3929,12 @@ impl<'a> TurnLog<'a> {
             )
             .context("turn: opening the turn failed")?;
         anyhow::ensure!(
-            (200..300).contains(&resp.status()),
+            (200..300).contains(&resp.status().as_u16()),
             "turn: opening the turn returned {}",
-            resp.status()
+            resp.status().as_u16()
         );
         let body: Value =
-            serde_json::from_reader(resp.into_reader()).context("turn: bad append answer")?;
+            serde_json::from_reader(resp.into_body().into_reader()).context("turn: bad append answer")?;
         let turn_id = body
             .get("turn_id")
             .and_then(Value::as_u64)
@@ -3963,7 +3975,7 @@ impl<'a> TurnLog<'a> {
             .call()
             .context("turn: reopening a turn could not read its channel")?;
         let rows: Vec<Value> =
-            serde_json::from_reader(resp.into_reader()).context("turn: bad channel history")?;
+            serde_json::from_reader(resp.into_body().into_reader()).context("turn: bad channel history")?;
         let mut mine: Vec<(u64, u16)> = rows
             .iter()
             .filter(|row| {
@@ -4005,8 +4017,8 @@ impl<'a> TurnLog<'a> {
             self.store_url, self.channel
         );
         let resp = ureq::post(&url)
-            .set("Content-Type", "application/json")
-            .send_string(
+            .header("Content-Type", "application/json")
+            .send(
                 &json!({
                     "turn_id": self.turn_id,
                     "ts_ms": ts,
@@ -4026,9 +4038,9 @@ impl<'a> TurnLog<'a> {
             )
             .context("turn: append failed")?;
         anyhow::ensure!(
-            (200..300).contains(&resp.status()),
+            (200..300).contains(&resp.status().as_u16()),
             "turn: append returned {}",
-            resp.status()
+            resp.status().as_u16()
         );
         let pointer = (ts, sub);
         self.rows.push(pointer);
@@ -4046,7 +4058,7 @@ impl<'a> TurnLog<'a> {
         let resp = ureq::get(&url)
             .call()
             .context("turn: the channel could not be read back")?;
-        let rows: Vec<Value> = serde_json::from_reader(resp.into_reader())
+        let rows: Vec<Value> = serde_json::from_reader(resp.into_body().into_reader())
             .context("turn: bad channel history")?;
         Ok(missing_rows(&rows, keep))
     }
@@ -4071,8 +4083,8 @@ impl<'a> TurnLog<'a> {
             self.store_url, self.channel, self.turn_id
         );
         let resp = ureq::post(&url)
-            .set("Content-Type", "application/json")
-            .send_string(
+            .header("Content-Type", "application/json")
+            .send(
                 &json!({
                     "ts_ms": ts,
                     "sub": sub,
@@ -4089,9 +4101,9 @@ impl<'a> TurnLog<'a> {
             )
             .context("turn: closing the turn failed")?;
         anyhow::ensure!(
-            (200..300).contains(&resp.status()),
+            (200..300).contains(&resp.status().as_u16()),
             "turn: close returned {}",
-            resp.status()
+            resp.status().as_u16()
         );
         Ok(())
     }
@@ -4116,11 +4128,11 @@ fn file_composition(store_url: &str, scope: u64, walked: &[gravity_booth::tools:
     });
     let url = format!("{store_url}/skills/{scope}/propose");
     match ureq::post(&url)
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
+        .header("Content-Type", "application/json")
+        .send(&body.to_string())
     {
-        Ok(resp) if (200..300).contains(&resp.status()) => {}
-        Ok(resp) => eprintln!("turn: propose returned {}", resp.status()),
+        Ok(resp) if (200..300).contains(&resp.status().as_u16()) => {}
+        Ok(resp) => eprintln!("turn: propose returned {}", resp.status().as_u16()),
         Err(error) => eprintln!("turn: propose failed: {error}"),
     }
 }
@@ -4132,7 +4144,7 @@ fn fetch_tasks(store_url: &str, scope: u64) -> Option<Vec<Value>> {
     let resp = ureq::get(&format!("{store_url}/tasks/{scope}"))
         .call()
         .ok()?;
-    let tasks: Value = serde_json::from_reader(resp.into_reader()).ok()?;
+    let tasks: Value = serde_json::from_reader(resp.into_body().into_reader()).ok()?;
     tasks.as_array().cloned()
 }
 
@@ -4998,7 +5010,7 @@ mod turnlog_tests {
             "subject_id": member,
         }));
         assert!(
-            opened.is_ok() || opened.as_ref().is_err_and(|e| matches!(e, ureq::Error::Status(code, _) if (200..300).contains(code))),
+            opened.is_ok() || opened.as_ref().is_err_and(|e| matches!(e, ureq::Error::StatusCode(code) if (200..300).contains(code))),
             "opening the channel: {opened:?}"
         );
         join_member(store_url, channel, member, Some(member), HUMAN_ROLE)
@@ -5064,7 +5076,7 @@ mod turnlog_tests {
             ureq::get(&format!("{store_url}/channels/{channel}/messages"))
                 .call()
                 .expect("read back")
-                .into_reader(),
+                .into_body().into_reader(),
         )
         .expect("bad history");
         let kept: Vec<(u64, u16)> = history

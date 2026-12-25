@@ -115,7 +115,8 @@ pub fn fetch_mounts(venue_url: &str) -> anyhow::Result<(Vec<MountEntry>, Vec<Str
     let answer: serde_json::Value = ureq::get(&url)
         .call()
         .map_err(|e| anyhow::anyhow!("reading {url}: {e}"))?
-        .into_json()
+        .into_body()
+        .read_json()
         .map_err(|e| anyhow::anyhow!("{url} is not JSON: {e}"))?;
     let mut entries: Vec<MountEntry> = answer
         .get("mounts")

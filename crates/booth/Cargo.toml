@@ -22,20 +22,19 @@ gravity-core = { path = "../core" }
 gravity-config = { path = "../config" }
 induction-guest = { git = "https://github.com/orbsh/induction", branch = "main" }
 anyhow.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 ciborium.workspace = true
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "3", features = ["json"] }
 # A run's journal is binary and k10r's run column is text: base64 is the one place the
 # two meet (ADR-0021).
-base64 = "0.22"
+base64 = "0.23"
 
 [dev-dependencies]
 tempfile.workspace = true
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "3", features = ["json"] }
 # A run's journal is binary and k10r's run column is text: base64 is the one place the
 # two meet (ADR-0021).
-base64 = "0.22"
+base64 = "0.23"
 mem-core = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
 mem-server = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
 axum = "0.8"

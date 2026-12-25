@@ -1065,7 +1065,7 @@ async fn a_tool_call_reaches_its_door_and_feeds_back() {
         ureq::get(&graph_url)
             .call()
             .unwrap()
-            .into_json::<Value>()
+            .into_body().read_json::<Value>()
             .unwrap()
     })
     .await
@@ -1189,7 +1189,7 @@ async fn two_calls_in_one_round_reach_the_model_as_one_round() {
         ureq::get(&tasks_url)
             .call()
             .unwrap()
-            .into_json::<Value>()
+            .into_body().read_json::<Value>()
             .unwrap()
     })
     .await
@@ -1434,7 +1434,7 @@ async fn the_cut_the_pass_chooses_lands_beside_the_summary() {
     ))
     .call()
     .unwrap()
-    .into_json()
+    .into_body().read_json()
     .unwrap();
     assert_eq!(
         raw["summary"], "the span in three lines",
@@ -1482,7 +1482,7 @@ async fn the_review_branch_writes_the_facts_it_found() {
     let graph: Value = ureq::get(&format!("{store_url}/graph/37"))
         .call()
         .unwrap()
-        .into_json()
+        .into_body().read_json()
         .unwrap();
     // `GET /graph/{scope}` answers `{nodes, links}`; the fact is a node the
     // conversation never named, so its presence is the review's own doing.
@@ -1955,7 +1955,7 @@ async fn a_task_opened_in_one_turn_is_the_next_turns_starting_point() {
         ureq::get(&url)
             .call()
             .expect("the task door answers")
-            .into_json::<Value>()
+            .into_body().read_json::<Value>()
             .unwrap()
     })
     .await
@@ -2716,7 +2716,7 @@ async fn a_persons_turn_lands_in_their_own_line_not_the_first_channel_they_are_i
         let resp = ureq::get(&format!("{store_url}/channels/3/messages"))
             .call()
             .unwrap();
-        serde_json::from_reader::<_, Vec<Value>>(resp.into_reader()).unwrap()
+        serde_json::from_reader::<_, Vec<Value>>(resp.into_body().into_reader()).unwrap()
     })
     .await
     .unwrap();
@@ -2805,7 +2805,7 @@ async fn a_context_speaks_in_its_own_line_not_in_the_operators() {
     let (own_rows, own_line, operators_rows) = tokio::task::spawn_blocking(move || {
         let read = |path: String| -> Vec<Value> {
             let resp = ureq::get(&format!("{store}{path}")).call().unwrap();
-            serde_json::from_reader(resp.into_reader()).unwrap()
+            serde_json::from_reader(resp.into_body().into_reader()).unwrap()
         };
         let directory: Vec<Value> = read("/members?name=drift%20check".into());
         let agent = directory[0]["member_id"].as_str().unwrap().to_string();
@@ -2881,7 +2881,7 @@ async fn a_persons_row_is_named_by_the_venue_not_by_the_booth() {
     let (member, rows) = tokio::task::spawn_blocking(move || {
         let read = |path: String| -> Value {
             let resp = ureq::get(&format!("{store}{path}")).call().unwrap();
-            serde_json::from_reader(resp.into_reader()).unwrap()
+            serde_json::from_reader(resp.into_body().into_reader()).unwrap()
         };
         let member = read(format!("/members/{TEST_MEMBER}"));
         let lines = read(format!("/members/{TEST_MEMBER}/channels?solo=1"));
@@ -2930,7 +2930,7 @@ async fn a_rename_reaches_the_row_without_touching_since() {
     async fn get(url: String) -> Value {
         tokio::task::spawn_blocking(move || {
             let resp = ureq::get(&url).call().unwrap();
-            serde_json::from_reader(resp.into_reader()).unwrap()
+            serde_json::from_reader(resp.into_body().into_reader()).unwrap()
         })
         .await
         .unwrap()
@@ -2969,7 +2969,7 @@ async fn a_rename_reaches_the_row_without_touching_since() {
         let resp = ureq::get(&format!("{url}/members/{TEST_MEMBER}"))
             .call()
             .unwrap();
-        serde_json::from_reader(resp.into_reader()).unwrap()
+        serde_json::from_reader(resp.into_body().into_reader()).unwrap()
     })
     .await
     .unwrap();

@@ -567,7 +567,7 @@ async fn cancel(ws: &mut Ws) -> Result<(), Failure> {
 }
 
 async fn send(ws: &mut Ws, frame: &Value) -> Result<(), Failure> {
-    ws.send(Message::Text(frame.to_string()))
+    ws.send(Message::Text(frame.to_string().into()))
         .await
         .map_err(|e| Failure::Link(format!("sending to the venue: {e}")))
 }

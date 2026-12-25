@@ -8,12 +8,11 @@ license.workspace = true
 gravity-config = { path = "../config" }
 mem-core = { git = "https://github.com/orbsh/krystallizer", branch = "main" }
 async-trait = "0.1"
-fjall = "3"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-ureq = { version = "2", features = ["json"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ureq = { version = "3", features = ["json"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
