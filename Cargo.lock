@@ -1819,7 +1819,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gravity-booth"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "aura-booth",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-config"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1868,7 +1868,7 @@ dependencies = [
 
 [[package]]
 name = "gravity-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
