@@ -739,7 +739,7 @@ PORT, TURNS = sys.argv[1], int(sys.argv[2])
 
 def text_of(said):
     """The wire carries JSON text; a binary frame is the same bytes (the venue transcodes the
-    booth's CBOR into the client's codec and may hand it back as binary)."""
+    booth's acc content into the client's codec and may hand it back as binary)."""
     return said.decode() if isinstance(said, (bytes, bytearray)) else said
 
 
