@@ -1,7 +1,7 @@
 //! The WIRE: how a finished frame's CONTENT is encoded on its way to the guest.
 //!
 //! gravity has TWO content modes — text, and accrete frames — and TWO encodings: JSON
-//! (readable by eye) and CBOR (compact, one document). Encoding is a TRANSPORT axis,
+//! (readable by eye) and acc (compact, one unframed acc variant value). Encoding is a TRANSPORT axis,
 //! orthogonal to the content: two modes × two encodings = four combinations, **not three
 //! output modes** (ADR-0013).
 //!
@@ -31,13 +31,14 @@ pub const ENV: &str = "GRAVITY_WIRE";
 /// into the spawn spec's `encoding` (which the carrier passes to the guest), and the venue
 /// (`prism`) reads it to know what a frame from this leg will be.
 ///
-/// Rust has `ciborium`, so the answer is binary; a booth in a language without a CBOR codec
-/// declares JSON there and the whole path degrades to today's readable wire. A booth that
+/// Rust has `acc` (the stack's binary codec — induction ADR-0004), so the answer is binary; a booth
+/// in a language without an acc codec declares JSON there and the whole path degrades to today's
+/// readable wire. A booth that
 /// declares NOTHING is JSON — a wrong guess in the other direction produces frames nobody
 /// can decode, which is a garbage-on-the-wire failure rather than an error.
 ///
 /// [`register`]: crate::register
-pub const DECLARED: Codec = Codec::Cbor;
+pub const DECLARED: Codec = Codec::Acc;
 
 /// The content encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,8 +47,8 @@ pub enum Codec {
     /// existed, and what the debug story (fluxen's `stage console`, the walkthrough) reads.
     #[default]
     Json,
-    /// The same value, one CBOR document. Shorter on the wire; unreadable by eye.
-    Cbor,
+    /// The same value as one unframed acc variant value. Shorter on the wire; unreadable by eye.
+    Acc,
 }
 
 impl Codec {
@@ -56,21 +57,23 @@ impl Codec {
     pub fn as_str(self) -> &'static str {
         match self {
             Codec::Json => "json",
-            Codec::Cbor => "cbor",
+            Codec::Acc => "acc",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "json" => Some(Codec::Json),
-            "cbor" => Some(Codec::Cbor),
+            "acc" => Some(Codec::Acc),
+            // The retired binary spelling: parsed as acc (induction ADR-0004), never written.
+            "cbor" => Some(Codec::Acc),
             _ => None,
         }
     }
 
     /// The declared service default, or [`Codec::default`] with a line saying what was
     /// ignored. A value nobody recognizes is stated rather than obeyed: a deployment that
-    /// meant CBOR and finds it running JSON needs the log to say why.
+    /// meant acc and finds it running JSON needs the log to say why.
     pub fn from_env() -> Self {
         match std::env::var(ENV) {
             Ok(v) if v.trim().is_empty() => Self::default(),
@@ -78,7 +81,7 @@ impl Codec {
                 Some(codec) => codec,
                 None => {
                     eprintln!(
-                        "gravity: {ENV}=`{v}` is not `json` or `cbor` — keeping {}",
+                        "gravity: {ENV}=`{v}` is not `json` or `acc` — keeping {}",
                         Self::default().as_str()
                     );
                     Self::default()
@@ -88,16 +91,13 @@ impl Codec {
         }
     }
 
-    /// One value, encoded. `Json` is the `data` a caller would have written; `Cbor` is the
-    /// document `ctx.emit_bytes` carries.
+    /// One value, encoded. `Json` is the `data` a caller would have written; `Acc` is the
+    /// unframed acc variant value `ctx.emit_bytes` carries.
     pub fn encode(self, value: &Value) -> anyhow::Result<Vec<u8>> {
         match self {
             Codec::Json => Ok(serde_json::to_vec(value)?),
-            Codec::Cbor => {
-                let mut buf = Vec::new();
-                ciborium::into_writer(value, &mut buf)?;
-                Ok(buf)
-            }
+            Codec::Acc => induction_protocol::encode_acc_value(value)
+                .map_err(|e| anyhow::anyhow!("gravity: acc content encode: {e}")),
         }
     }
 }
@@ -125,7 +125,7 @@ pub fn declared() -> Codec {
             Some(codec) => codec,
             None => {
                 eprintln!(
-                    "gravity: {}={v:?} is not `json` or `cbor` — keeping the service default {}",
+                    "gravity: {}={v:?} is not `json` or `acc` — keeping the service default {}",
                     induction_guest::ENCODING_ENV,
                     service_default().as_str()
                 );
@@ -173,25 +173,28 @@ mod tests {
         let frame = envelope();
         let via_json: Value =
             serde_json::from_slice(&Codec::Json.encode(&frame).unwrap()).expect("json decodes");
-        let via_cbor: Value = ciborium::from_reader(
-            Codec::Cbor.encode(&frame).unwrap().as_slice(),
+        let via_acc: Value = induction_protocol::decode_acc_value(
+            Codec::Acc.encode(&frame).unwrap().as_slice(),
         )
-        .expect("cbor decodes");
-        assert_eq!(via_json, via_cbor);
+        .expect("acc decodes")
+        .0;
+        assert_eq!(via_json, via_acc);
         assert_eq!(via_json, frame, "and both are the frame that went in");
     }
 
     /// The same equality ACROSS the guest boundary, which is where the two paths actually
-    /// diverge: the JSON path hands over the envelope; the CBOR path hands over
-    /// `{"$cbor": …}`. What the receiver gets back must be the same value.
+    /// diverge: the JSON path hands over the envelope; the acc path hands over
+    /// `{"$acc": …}`. What the receiver gets back must be the same value.
     #[test]
-    fn the_cbor_payload_decodes_to_what_the_json_path_sent() {
+    fn the_acc_payload_decodes_to_what_the_json_path_sent() {
         let frame = envelope();
         let sent_json = frame.clone();
-        let sent_cbor = induction_guest::cbor_payload(&Codec::Cbor.encode(&frame).unwrap());
+        let sent_acc = induction_guest::acc_payload(&Codec::Acc.encode(&frame).unwrap());
         // The receiver's two steps: unwrap, then decode (prism does exactly this).
-        let bytes = induction_guest::payload_bytes(&sent_cbor).expect("a tagged payload");
-        let received: Value = ciborium::from_reader(bytes.as_slice()).expect("decode");
+        let bytes = induction_guest::payload_bytes(&sent_acc).expect("a tagged payload");
+        let received: Value = induction_protocol::decode_acc_value(bytes.as_slice())
+            .expect("decode")
+            .0;
         assert_eq!(received, sent_json);
         assert!(
             induction_guest::payload_bytes(&sent_json).is_none(),
@@ -201,28 +204,33 @@ mod tests {
 
     /// The two spellings, the default, and a refusal that does not guess.
     #[test]
-    fn the_names_are_json_or_cbor_and_default_to_json() {
+    fn the_names_are_json_or_acc_and_default_to_json() {
         assert_eq!(Codec::parse("json"), Some(Codec::Json));
-        assert_eq!(Codec::parse("cbor"), Some(Codec::Cbor));
-        assert_eq!(Codec::parse("CBOR"), None, "the spelling is part of the contract");
+        assert_eq!(Codec::parse("acc"), Some(Codec::Acc));
+        assert_eq!(
+            Codec::parse("cbor"),
+            Some(Codec::Acc),
+            "the retired binary spelling parses as acc"
+        );
+        assert_eq!(Codec::parse("ACC"), None, "the spelling is part of the contract");
         assert_eq!(Codec::parse("msgpack"), None);
         assert_eq!(Codec::default(), Codec::Json, "readable stays the default");
-        for codec in [Codec::Json, Codec::Cbor] {
+        for codec in [Codec::Json, Codec::Acc] {
             assert_eq!(Codec::parse(codec.as_str()), Some(codec));
         }
     }
 
-    /// CBOR mode is not a rounding of JSON: it is smaller on a frame the size of a real
+    /// acc mode is not a rounding of JSON: it is smaller on a frame the size of a real
     /// answer, which is the only reason to carry the second codec at all.
     #[test]
-    fn cbor_is_smaller_than_json_for_a_real_frame() {
+    fn acc_is_smaller_than_json_for_a_real_frame() {
         let frame = envelope();
         let json = Codec::Json.encode(&frame).unwrap();
-        let cbor = Codec::Cbor.encode(&frame).unwrap();
+        let acc = Codec::Acc.encode(&frame).unwrap();
         assert!(
-            cbor.len() < json.len(),
-            "cbor {} bytes vs json {}",
-            cbor.len(),
+            acc.len() < json.len(),
+            "acc {} bytes vs json {}",
+            acc.len(),
             json.len()
         );
     }
@@ -237,6 +245,6 @@ mod tests {
         if std::env::var(induction_guest::ENCODING_ENV).is_err() {
             assert_eq!(declared(), service_default());
         }
-        assert_eq!(DECLARED, Codec::Cbor, "gravity declares binary at registration");
+        assert_eq!(DECLARED, Codec::Acc, "gravity declares binary at registration");
     }
 }

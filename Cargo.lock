@@ -82,6 +82,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "anymap3"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
+
+[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -357,8 +363,8 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "aura-booth"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/aura?branch=main#e952e082af5d1147ce0013a8efcd6b2872c84f7d"
 dependencies = [
  "anyhow",
  "induction-protocol",
@@ -369,8 +375,8 @@ dependencies = [
 
 [[package]]
 name = "aura-config"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/aura?branch=main#e952e082af5d1147ce0013a8efcd6b2872c84f7d"
 dependencies = [
  "knus",
  "miette",
@@ -380,37 +386,35 @@ dependencies = [
 
 [[package]]
 name = "aura-engine"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/aura?branch=main#e952e082af5d1147ce0013a8efcd6b2872c84f7d"
 dependencies = [
  "anyhow",
  "aura-booth",
  "aura-config",
  "aura-realm",
- "base64 0.22.1",
  "effector-config",
  "effector-protocol",
  "effector-runtime",
  "futures-util",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
- "tokio-tungstenite 0.24.0",
+ "tokio-tungstenite",
 ]
 
 [[package]]
 name = "aura-realm"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/aura?branch=main#d689ecfe79114b01b2e2cdaa56c13a3be93ab219"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/aura?branch=main#e952e082af5d1147ce0013a8efcd6b2872c84f7d"
 dependencies = [
  "anyhow",
  "aura-booth",
- "base64 0.22.1",
- "ciborium",
+ "base64 0.23.1",
  "effector-protocol",
  "effector-runtime",
  "futures-util",
+ "induction-protocol",
  "okm-core",
  "okm-value",
  "okm-wire",
@@ -418,12 +422,11 @@ dependencies = [
  "score-lang",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "tokio",
- "tokio-tungstenite 0.24.0",
  "tokio-util",
  "tracing",
- "ureq 2.12.1",
+ "ureq",
 ]
 
 [[package]]
@@ -776,7 +779,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.2",
+ "cpufeatures",
  "rand_core 0.10.1",
 ]
 
@@ -799,33 +802,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eebd66744a15ded14960ab4ccdbfb51ad3b81f51f3f04a80adac98c985396c9"
 dependencies = [
  "hashbrown 0.14.5",
-]
-
-[[package]]
-name = "ciborium"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
-dependencies = [
- "ciborium-io",
- "ciborium-ll",
- "serde",
-]
-
-[[package]]
-name = "ciborium-io"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
-
-[[package]]
-name = "ciborium-ll"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
-dependencies = [
- "ciborium-io",
- "half",
 ]
 
 [[package]]
@@ -994,15 +970,6 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cpufeatures"
-version = "0.2.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
@@ -1053,6 +1020,15 @@ name = "crossbeam-epoch"
 version = "0.9.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
 dependencies = [
  "crossbeam-utils",
 ]
@@ -1324,16 +1300,16 @@ checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 
 [[package]]
 name = "effector-config"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/effector?branch=main#c44ad24f69b496474ffbd8d43c0c054492c1c83a"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/effector?branch=main#0d582d782f8fc0c2a5ab0ca30c84ac7fda5fbc81"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "effector-protocol"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/effector?branch=main#c44ad24f69b496474ffbd8d43c0c054492c1c83a"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/effector?branch=main#0d582d782f8fc0c2a5ab0ca30c84ac7fda5fbc81"
 dependencies = [
  "acc",
  "acc_derive",
@@ -1345,14 +1321,14 @@ dependencies = [
 
 [[package]]
 name = "effector-runtime"
-version = "0.4.0"
-source = "git+https://github.com/orbsh/effector?branch=main#c44ad24f69b496474ffbd8d43c0c054492c1c83a"
+version = "0.5.0"
+source = "git+https://github.com/orbsh/effector?branch=main#0d582d782f8fc0c2a5ab0ca30c84ac7fda5fbc81"
 dependencies = [
+ "acc",
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "chrono",
- "ciborium",
  "effector-config",
  "effector-protocol",
  "futures-util",
@@ -1365,17 +1341,16 @@ dependencies = [
  "rustls",
  "score-core",
  "score-lang",
- "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "steel-core",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
- "tokio-tungstenite 0.24.0",
- "ureq 2.12.1",
+ "tokio-tungstenite",
+ "ureq",
  "uuid",
- "webpki-roots 1.0.12",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -1651,15 +1626,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fxhash"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c31b6d751ae2c7f11320402d34e41349dd1016f8d5d45e48c4312bc8625af50c"
-dependencies = [
- "byteorder",
-]
-
-[[package]]
 name = "gemm"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1789,6 +1755,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "generic_singleton"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab6e923c8e978e57cf63e2e200ca967d1d20f0ea2662b28f6d4e11c44aa6ab16"
+dependencies = [
+ "anymap3",
+ "parking_lot 0.12.5",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1851,7 +1827,6 @@ dependencies = [
  "aura-realm",
  "axum",
  "base64 0.23.1",
- "ciborium",
  "futures",
  "gravity-config",
  "gravity-core",
@@ -1865,7 +1840,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "ureq 3.6.0",
+ "ureq",
 ]
 
 [[package]]
@@ -1878,7 +1853,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tokio-tungstenite 0.30.0",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -1888,7 +1863,7 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
- "ureq 3.6.0",
+ "ureq",
 ]
 
 [[package]]
@@ -1906,7 +1881,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "ureq 3.6.0",
+ "ureq",
 ]
 
 [[package]]
@@ -2095,7 +2070,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots 1.0.12",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2148,6 +2123,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_casemap"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a6f143e9349267b80ae071a6ec25d4797c45756d8b2671a8b24b7b25b81ab94"
+dependencies = [
+ "icu_casemap_data",
+ "icu_collections",
+ "icu_locale_core",
+ "icu_properties",
+ "icu_provider",
+ "potential_utf",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_casemap_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71a5c321208537711696af55bc2ab5dad939e4f6e0aef92dd6a2555deceedf3a"
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2155,6 +2152,7 @@ checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
 dependencies = [
  "displaydoc",
  "potential_utf",
+ "serde",
  "utf8_iter",
  "yoke",
  "zerofrom",
@@ -2305,10 +2303,12 @@ dependencies = [
 
 [[package]]
 name = "im-lists"
-version = "0.9.1"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b971d2652e5700514cc92ca020dba64c790352af0ff2b9acb7514868a32d6aa"
+checksum = "efa84651d82cf312cc1d1f1acf609debffbd672c13ae6c25f05b6b0e864c3290"
 dependencies = [
+ "allocator-api2",
+ "generic_singleton",
  "smallvec",
 ]
 
@@ -2349,19 +2349,19 @@ dependencies = [
 
 [[package]]
 name = "induction-guest"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/induction?branch=main#92aa0bc7b917686703ee158e02448d9ac6c5600b"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/induction?branch=main#65ae3154467c7bc0d5830595dc19059b1bd95af0"
 dependencies = [
+ "acc",
  "anyhow",
- "ciborium",
  "induction-protocol",
  "serde_json",
 ]
 
 [[package]]
 name = "induction-host"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/induction?branch=main#92aa0bc7b917686703ee158e02448d9ac6c5600b"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/induction?branch=main#65ae3154467c7bc0d5830595dc19059b1bd95af0"
 dependencies = [
  "induction-protocol",
  "libc",
@@ -2371,11 +2371,11 @@ dependencies = [
 
 [[package]]
 name = "induction-protocol"
-version = "0.2.0"
-source = "git+https://github.com/orbsh/induction?branch=main#92aa0bc7b917686703ee158e02448d9ac6c5600b"
+version = "0.3.0"
+source = "git+https://github.com/orbsh/induction?branch=main#65ae3154467c7bc0d5830595dc19059b1bd95af0"
 dependencies = [
+ "acc",
  "base64 0.22.1",
- "ciborium",
  "serde",
  "serde_json",
 ]
@@ -2951,6 +2951,7 @@ dependencies = [
  "num-bigint 0.4.8",
  "num-integer",
  "num-traits",
+ "serde",
 ]
 
 [[package]]
@@ -3044,11 +3045,11 @@ dependencies = [
 [[package]]
 name = "okm-core"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 dependencies = [
  "acc",
  "fjall",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "okm-derive",
  "okm-value",
  "okm-wire",
@@ -3056,7 +3057,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
- "syn 2.0.119",
+ "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.24",
 ]
@@ -3064,18 +3065,18 @@ dependencies = [
 [[package]]
 name = "okm-derive"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 dependencies = [
  "prettyplease",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
 name = "okm-entry"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 dependencies = [
  "okm-core",
  "serde_json",
@@ -3103,7 +3104,7 @@ dependencies = [
 [[package]]
 name = "okm-query"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 dependencies = [
  "okm-core",
 ]
@@ -3111,7 +3112,7 @@ dependencies = [
 [[package]]
 name = "okm-steel"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 dependencies = [
  "im-rc",
  "okm-core",
@@ -3125,7 +3126,7 @@ dependencies = [
 [[package]]
 name = "okm-value"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 dependencies = [
  "acc",
  "indexmap 2.15.0",
@@ -3143,7 +3144,7 @@ dependencies = [
 [[package]]
 name = "okm-wire"
 version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#cebc0796ef5281e4f473c3d9408606d47ba6aa91"
+source = "git+https://github.com/orbsh/okm?branch=main#f5d60793fca43001c2b33c03c70666d0e1cfa346"
 
 [[package]]
 name = "once_cell"
@@ -3156,6 +3157,17 @@ name = "openssl-probe"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+
+[[package]]
+name = "ordered-float"
+version = "5.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
+dependencies = [
+ "num-traits",
+ "rand 0.8.8",
+ "serde",
+]
 
 [[package]]
 name = "owo-colors"
@@ -3325,7 +3337,7 @@ dependencies = [
  "md-5 0.11.0",
  "memchr",
  "rand 0.10.5",
- "sha2 0.11.3",
+ "sha2",
  "stringprep",
 ]
 
@@ -3383,12 +3395,12 @@ dependencies = [
 
 [[package]]
 name = "prettyplease"
-version = "0.2.37"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
 dependencies = [
  "proc-macro2",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3441,16 +3453,6 @@ checksum = "b9c6658afe513a3b484e3abfdaa0d03ef3c0bbf017542c178dd55f94eb3051f9"
 dependencies = [
  "equivalent",
  "hashbrown 0.16.1",
-]
-
-[[package]]
-name = "quickscope"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d47bcfc3e13850589cf9338a02b6dfb5aebb3748a0f93a392e8df91d6193b6b"
-dependencies = [
- "indexmap 1.9.3",
- "smallvec",
 ]
 
 [[package]]
@@ -3537,9 +3539,8 @@ version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
 dependencies = [
- "libc",
- "rand_chacha 0.3.1",
  "rand_core 0.6.4",
+ "serde",
 ]
 
 [[package]]
@@ -3548,7 +3549,7 @@ version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
 dependencies = [
- "rand_chacha 0.9.0",
+ "rand_chacha",
  "rand_core 0.9.5",
 ]
 
@@ -3561,16 +3562,6 @@ dependencies = [
  "chacha20",
  "getrandom 0.4.4",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "rand_chacha"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
-dependencies = [
- "ppv-lite86",
- "rand_core 0.6.4",
 ]
 
 [[package]]
@@ -3589,7 +3580,7 @@ version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 dependencies = [
- "getrandom 0.2.17",
+ "serde",
 ]
 
 [[package]]
@@ -3765,7 +3756,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "webpki-roots 1.0.12",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -4122,35 +4113,13 @@ dependencies = [
 
 [[package]]
 name = "sha1"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
-]
-
-[[package]]
-name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.2",
+ "cpufeatures",
  "digest 0.11.3",
-]
-
-[[package]]
-name = "sha2"
-version = "0.10.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
 ]
 
 [[package]]
@@ -4160,8 +4129,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.2",
+ "cpufeatures",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "shared_vector"
+version = "0.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aacfea9afcf271e69d700140dc2a3e2ff44b1092dd0de71fdd4e5c26672a2"
+dependencies = [
+ "allocator-api2",
 ]
 
 [[package]]
@@ -4290,9 +4268,9 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "steel-core"
-version = "0.7.0"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79fcd4a04c6b2fc5f695ad37b379ad0e4245a9a12dcd742fe4fe1ad15ddd6546"
+checksum = "1341b81ac9c27acc592a7f76eebeb4a4420d1099d7419f1b1ee9eb7fcca13a15"
 dependencies = [
  "arc-swap",
  "bigdecimal",
@@ -4301,17 +4279,19 @@ dependencies = [
  "codespan-reporting",
  "compact_str 0.8.2",
  "crossbeam-channel",
+ "crossbeam-queue",
  "crossbeam-utils",
  "env_home",
  "futures-executor",
  "futures-task",
  "futures-util",
- "fxhash",
  "getrandom 0.3.4",
  "glob",
  "httparse",
+ "icu_casemap",
  "im-lists",
  "im-rc",
+ "js-sys",
  "lasso",
  "log",
  "md-5 0.10.6",
@@ -4322,15 +4302,18 @@ dependencies = [
  "once_cell",
  "parking_lot 0.12.5",
  "polling",
- "quickscope",
  "rand 0.9.5",
+ "rustc-hash",
  "serde",
  "serde_json",
+ "shared_vector",
  "smallvec",
  "steel-derive",
  "steel-gen",
  "steel-parser",
+ "steel-quickscope",
  "strsim",
+ "thin-vec",
  "weak-table",
  "which",
  "xdg",
@@ -4338,9 +4321,9 @@ dependencies = [
 
 [[package]]
 name = "steel-derive"
-version = "0.6.0"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bab7d1c6e3ee7b3ba6a4187b545d7dc1fa6e4929f0721a8798cfc3b8c7ed2b23"
+checksum = "6aafbd673d0b2608265b0cf3efe658b02b7df63b5e24e06ea577c8df74c28318"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4349,9 +4332,9 @@ dependencies = [
 
 [[package]]
 name = "steel-gen"
-version = "0.3.0"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "deabc06d4f4735677503f593ae185d3f47c0fa8089b7e9a7177e0e0544483d86"
+checksum = "f5a50f7edabcb04ee04fe75b8f9aabda6406c6530ca8249f1fb22f212e3f6bb8"
 dependencies = [
  "codegen",
  "serde",
@@ -4359,19 +4342,33 @@ dependencies = [
 
 [[package]]
 name = "steel-parser"
-version = "0.7.0"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cf95d03e34e5d34a318a1f3ad7c933628c476776d3dc4fe9accb5b7b6b5a295"
+checksum = "84f6650f442ea330ed5ed0955ed8b360d5bbc79e01bdf53c9791cae826a0ac28"
 dependencies = [
  "compact_str 0.8.2",
- "fxhash",
+ "dashmap",
  "lasso",
+ "log",
  "num-bigint 0.4.8",
  "num-rational",
  "num-traits",
  "once_cell",
+ "ordered-float",
  "pretty",
+ "rustc-hash",
  "serde",
+ "smallvec",
+ "thin-vec",
+]
+
+[[package]]
+name = "steel-quickscope"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef8c0e39b13a8e6306980b2d2fa343c6b23ded3464906706ca1e046651ca7bf2"
+dependencies = [
+ "indexmap 2.15.0",
  "smallvec",
 ]
 
@@ -4515,6 +4512,15 @@ checksum = "6ecfad6c3abc80a577f2b91c1e412ee57e7a060d430b553c1b0c940974ebcd49"
 dependencies = [
  "icu_segmenter",
  "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "thin-vec"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6a4b9ba8738cb4a4f399d37e266becfd475e75eb73425b87a05a2f2039ba63e"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -4722,13 +4728,12 @@ dependencies = [
 
 [[package]]
 name = "tokio-postgres-rustls"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27d684bad428a0f2481f42241f821db42c54e2dc81d8c00db8536c506b0a0144"
+checksum = "4c2ad44aa0ae96db89c4742212ed41645b2f597311ff6e1945542a4d9fadc2fb"
 dependencies = [
- "const-oid 0.9.6",
- "ring",
  "rustls",
+ "sha2",
  "tokio",
  "tokio-postgres",
  "tokio-rustls",
@@ -4747,18 +4752,6 @@ dependencies = [
 
 [[package]]
 name = "tokio-tungstenite"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edc5f74e248dc973e0dbb7b74c7e0d6fcc301c694ff50049504004ef4d0cdcd9"
-dependencies = [
- "futures-util",
- "log",
- "tokio",
- "tungstenite 0.24.0",
-]
-
-[[package]]
-name = "tokio-tungstenite"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
@@ -4766,7 +4759,7 @@ dependencies = [
  "futures-util",
  "log",
  "tokio",
- "tungstenite 0.30.0",
+ "tungstenite",
 ]
 
 [[package]]
@@ -4867,24 +4860,6 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tungstenite"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18e5b8366ee7a95b16d32197d0b2604b43a0be89dc5fac9f8e96ccafbaedda8a"
-dependencies = [
- "byteorder",
- "bytes",
- "data-encoding",
- "http",
- "httparse",
- "log",
- "rand 0.8.8",
- "sha1 0.10.7",
- "thiserror 1.0.69",
- "utf-8",
-]
-
-[[package]]
-name = "tungstenite"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
@@ -4895,7 +4870,7 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.5",
- "sha1 0.11.0",
+ "sha1",
  "thiserror 2.0.24",
 ]
 
@@ -4991,22 +4966,6 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "ureq"
-version = "2.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "log",
- "once_cell",
- "rustls",
- "rustls-pki-types",
- "url",
- "webpki-roots 0.26.11",
-]
-
-[[package]]
-name = "ureq"
 version = "3.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
@@ -5022,7 +4981,7 @@ dependencies = [
  "serde_json",
  "ureq-proto",
  "utf8-zero",
- "webpki-roots 1.0.12",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -5048,12 +5007,6 @@ dependencies = [
  "percent-encoding",
  "serde",
 ]
-
-[[package]]
-name = "utf-8"
-version = "0.7.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
 
 [[package]]
 name = "utf8-zero"
@@ -5265,15 +5218,6 @@ dependencies = [
 
 [[package]]
 name = "webpki-roots"
-version = "0.26.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
-dependencies = [
- "webpki-roots 1.0.12",
-]
-
-[[package]]
-name = "webpki-roots"
 version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
@@ -5283,14 +5227,11 @@ dependencies = [
 
 [[package]]
 name = "which"
-version = "7.0.3"
+version = "8.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24d643ce3fd3e5b54854602a080f34fb10ab75e0b813ee32d00ca2b44fa74762"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
 dependencies = [
- "either",
- "env_home",
- "rustix",
- "winsafe",
+ "libc",
 ]
 
 [[package]]
@@ -5476,12 +5417,6 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
-
-[[package]]
-name = "winsafe"
-version = "0.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d135d17ab770252ad95e9a872d365cf3090e3be864a34ab46f48555993efc904"
 
 [[package]]
 name = "wit-bindgen"

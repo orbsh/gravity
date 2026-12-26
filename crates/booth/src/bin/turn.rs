@@ -635,12 +635,12 @@ fn emit(
 /// THE ONE PLACE A FINISHED FRAME IS HANDED TO THE GUEST — and therefore the one place the
 /// CONTENT CODEC applies (ADR-0013).
 ///
-/// gravity has two content modes (text, accrete frames) and two encodings (JSON, CBOR);
+/// gravity has two content modes (text, accrete frames) and two encodings (JSON, acc);
 /// encoding is a transport axis, so it lives here rather than in either mode, and every
 /// caller of [`emit`] — both modes, every event — inherits the same answer. JSON is
-/// today's frame, unchanged; CBOR is the same content encoded once and handed over as
-/// bytes, which the receiving side recognizes by the payload's shape, never by
-/// configuration.
+/// today's frame, unchanged; acc is the same content encoded once as one unframed acc
+/// variant value and handed over as bytes, which the receiving side recognizes by the
+/// payload's shape, never by configuration.
 ///
 /// WHICH answer is the booth's DECLARATION ([`wire::declared`]): what this process told its
 /// venue it can produce. It is fixed for the process's life — a request does not renegotiate
@@ -651,23 +651,23 @@ fn emit_frame(ctx: &mut Ctx, event: &str, envelope: Value) -> anyhow::Result<()>
 }
 
 /// The frame as it goes on the venue wire: the JSON path hands the envelope over untouched;
-/// the CBOR path replaces `data` with `{"$cbor": "<base64>"}` and leaves everything else
+/// the acc path replaces `data` with `{"$acc": "<base64>"}` and leaves everything else
 /// exactly as it was.
 ///
 /// ONLY `data` IS ENCODED, and that is a contract with the venue, not an optimisation: the
 /// head (`name`, `island`, `turn`, `user`/`device`) is what prism ROUTES on, so it has to be
-/// readable without decoding content — a venue that had to unwrap a CBOR document to learn
+/// readable without decoding content — a venue that had to unwrap an acc value to learn
 /// where a frame is addressed would be a venue with a codec dependency in its router.
 /// `data` is the only field whose value is content, so it is the only field the axis touches.
 ///
 /// The wrapper is base64 inside JSON rather than a byte string because the payload is a
 /// `serde_json::Value` at every hop between here and prism — the carrier decodes every guest
-/// frame into one (`effector`'s `carrier/exec.rs`, the `Encoding::Cbor` read arm), and that
+/// frame into one (`effector`'s `carrier/exec.rs`, the `Encoding::Acc` read arm), and that
 /// type has no bytes variant. See ADR-0013 §3 for what real binary would take.
 fn carried(envelope: Value, codec: wire::Codec) -> anyhow::Result<Value> {
     match codec {
         wire::Codec::Json => Ok(envelope),
-        wire::Codec::Cbor => {
+        wire::Codec::Acc => {
             let mut frame = envelope;
             let content = frame
                 .get_mut("data")
@@ -676,7 +676,7 @@ fn carried(envelope: Value, codec: wire::Codec) -> anyhow::Result<Value> {
             if let Some(head) = frame.as_object_mut() {
                 head.insert(
                     "data".to_string(),
-                    induction_guest::cbor_payload(&codec.encode(&content)?),
+                    induction_guest::acc_payload(&codec.encode(&content)?),
                 );
             }
             Ok(frame)
@@ -4555,8 +4555,8 @@ mod tests {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::env::temp_dir().join("gravity-accrete-frames.json"));
         // THE DUMP FOLLOWS THE CONTENT CODEC TOO (ADR-0013): in JSON mode this is the file it
-        // has always been, byte for byte; in CBOR mode it is the SAME list, one CBOR
-        // document — which is what lets the verification decode it back to JSON and hand
+        // has always been, byte for byte; in acc mode it is the SAME list, one unframed acc
+        // variant value — which is what lets the verification decode it back to JSON and hand
         // the result to `stage tojson` unchanged. A test runs outside a carrier, so nothing
         // declared a codec: this reads the SERVICE DEFAULT (`GRAVITY_WIRE`), which is what
         // that variable still means.
@@ -4565,8 +4565,8 @@ mod tests {
             wire::Codec::Json => serde_json::to_string_pretty(&frames)
                 .expect("the frame list serializes")
                 .into_bytes(),
-            wire::Codec::Cbor => codec.encode(&Value::Array(frames.clone()))
-                .expect("the frame list encodes as one CBOR document"),
+            wire::Codec::Acc => codec.encode(&Value::Array(frames.clone()))
+                .expect("the frame list encodes as one acc value"),
         };
         std::fs::write(&path, bytes).unwrap();
         println!(
@@ -4577,8 +4577,8 @@ mod tests {
     }
 
     /// THE WIRE CONTRACT OF THE FUNNEL, both encodings: JSON is the envelope that went in,
-/// field for field (the regression that matters), and CBOR changes exactly ONE field —
-/// `data` — leaving the head readable so the venue can route without decoding content.
+    /// field for field (the regression that matters), and acc changes exactly ONE field —
+    /// `data` — leaving the head readable so the venue can route without decoding content.
     #[test]
     fn the_funnel_encodes_only_the_content_and_leaves_the_head_readable() {
         let envelope = json!({
@@ -4596,41 +4596,41 @@ mod tests {
             envelope
         );
 
-        // CBOR: the head is the same, `data` is the same CONTENT after one unwrap, and no
+        // acc: the head is the same, `data` is the same CONTENT after one unwrap, and no
         // field was added or lost.
-        let cbor = carried(envelope.clone(), wire::Codec::Cbor).unwrap();
+        let acc = carried(envelope.clone(), wire::Codec::Acc).unwrap();
         for head in ["name", "island", "turn", "device"] {
-            assert_eq!(cbor[head], envelope[head], "the routing head stays plain: {head}");
+            assert_eq!(acc[head], envelope[head], "the routing head stays plain: {head}");
         }
         assert_eq!(
-            cbor.as_object().map(serde_json::Map::len),
+            acc.as_object().map(serde_json::Map::len),
             envelope.as_object().map(serde_json::Map::len),
             "the axis swaps one value, it does not reshape the frame"
         );
         let bytes =
-            induction_guest::payload_bytes(&cbor["data"]).expect("the carried data is tagged");
+            induction_guest::payload_bytes(&acc["data"]).expect("the carried data is tagged");
         assert_eq!(
-            ciborium::from_reader::<Value, _>(bytes.as_slice()).expect("decodes"),
+            induction_protocol::decode_acc_value(bytes.as_slice()).expect("decodes").0,
             envelope["data"],
             "what the venue gets back is what the JSON path sends"
         );
     }
 
     /// THE FOUR SIZES OF ONE FRAME SET, measured rather than asserted — the numbers the
-    /// decision to keep the CBOR path rests on (ADR-0013, "is it worth it"), re-taken with the
-    /// BYTE PATH in place.
+    /// decision to keep the binary path rests on (ADR-0013, "is it worth it"), re-taken with
+    /// the BYTE PATH in place.
     ///
     /// The four are one frame at four points, in the order it travels:
     ///
     /// (a) pretty JSON, (b) compact JSON — the content as `data`, no codec (today's debug wire);
-    /// (c) the frame AT THE REALM SEAM: the carrier lifted the byte string and re-spelled it as
-    ///     `{"$cbor": base64}` because the host fn it hands frames to takes a `serde_json::Value`;
-    /// (d) the frame ON THE PIPE, before that seam: one CBOR document whose `data` is a real
-    ///     byte string (`0x5a …`), which is what `Ctx::emit_bytes` writes and the carrier reads.
+    /// (c) the frame AT THE REALM SEAM: the carrier lifted the byte cell and re-spelled it as
+    ///     `{"$acc": base64}` because the host fn it hands frames to takes a `serde_json::Value`;
+    /// (d) the frame ON THE PIPE, before that seam: one unframed acc variant value whose `data`
+    ///     is a real byte cell, which is what `Ctx::emit_bytes` writes and the carrier reads.
     ///
     /// (d) is the one that used to be impossible to measure here — the doc comment on this test
     /// said a `Value`-typed hop could not carry bytes, so (c) stood in for it. The pipe CAN
-    /// carry them now (`induction_protocol::split_bytes` lifts the byte string out of the tree
+    /// carry them now (`induction_protocol::split_bytes` lifts the byte cell out of the tree
     /// instead of failing); the hop that re-spells it is the REALM SEAM (aura's `dyn_to_json`,
     /// the `Fn(&Ctx, Value)` bridge), and (c) − (d) is exactly what that seam costs.
     ///
@@ -4642,32 +4642,31 @@ mod tests {
 
         let pretty = serde_json::to_string_pretty(&set).expect("pretty").len();
         let compact = serde_json::to_vec(&set).expect("compact").len();
-        // The content as the booth's declared codec encodes it: this is the document the guest
+        // The content as the booth's declared codec encodes it: this is the value the guest
         // hands over, at every hop below. (Not "the payload" — the CARRIER of it differs.)
-        let content = wire::Codec::Cbor.encode(&set).expect("cbor");
+        let content = wire::Codec::Acc.encode(&set).expect("acc");
 
         // THE FRAME THE GUEST WRITES: `emit_bytes`' own shape — the JSON mapping, which
-        // `CborWriter` resolves into a byte string in the document it puts on stdout.
+        // `AccWriter` resolves into a byte cell in the value it puts on stdout.
         let crossing = json!({
             "host": { "type": "emit", "args": {
                 "event": "ui:turn.done",
-                "data": induction_guest::cbor_payload(&content),
+                "data": induction_guest::acc_payload(&content),
             }},
         });
-        // (d) ON THE PIPE: the same frame as one CBOR document, the payload a byte string.
-        let doc = induction_protocol::cbor_frame(&crossing).expect("frame encodes");
-        let mut pipe = Vec::new();
-        ciborium::into_writer(&doc, &mut pipe).expect("write");
-        let raw_cbor = pipe.len();
+        // (d) ON THE PIPE: the same frame as one unframed acc value, the payload a byte cell.
+        let pipe = induction_protocol::encode_acc_value(&crossing).expect("frame encodes");
+        let raw_acc = pipe.len();
 
-        // (c) AT THE SEAM: the carrier's two steps, run for real — lift the byte string out of
+        // (c) AT THE SEAM: the carrier's two steps, run for real — lift the byte cell out of
         // the tree (`split_bytes`, the read loop) and put the JSON mapping back where it sat
         // (`FrameBytes::embed`, the `Value`-typed host's fallback in `emit_bytes`).
-        let (mut at_seam, lifted) = induction_protocol::split_bytes(doc.clone()).expect("splits");
+        let (mut at_seam, lifted) =
+            induction_protocol::decode_acc_value(&pipe).expect("acc value");
         let lifted = lifted.expect("the frame carried bytes");
         assert!(lifted.embed(&mut at_seam), "the payload goes back where it sat");
         let on_wire = serde_json::to_vec(&at_seam).expect("seam frame").len();
-        let b64 = at_seam["host"]["args"]["data"][induction_guest::CBOR_PAYLOAD_KEY]
+        let b64 = at_seam["host"]["args"]["data"][induction_guest::ACC_PAYLOAD_KEY]
             .as_str()
             .expect("the wrapper holds base64 text")
             .len();
@@ -4676,23 +4675,23 @@ mod tests {
             "accrete frame set: {} frames · content {} B · \
              (a) pretty JSON {pretty} B · \
              (b) compact JSON {compact} B · \
-             (c) frame at the realm seam ({{\"$cbor\": base64}}) {on_wire} B (base64 alone {b64} B) · \
-             (d) frame on the pipe, raw CBOR with a byte string {raw_cbor} B",
+             (c) frame at the realm seam ({{\"$acc\": base64}}) {on_wire} B (base64 alone {b64} B) · \
+             (d) frame on the pipe, raw acc with a byte cell {raw_acc} B",
             frames.len(),
             content.len(),
         );
 
-        // The relationships that make the numbers a DECISION rather than trivia: CBOR is
+        // The relationships that make the numbers a DECISION rather than trivia: acc is
         // smaller than compact JSON, the pipe carries it as bytes, and the seam's base64 is
         // where the 4/3 comes back — a property of the SEAM, not of the codec.
-        assert!(raw_cbor < compact, "raw cbor {raw_cbor} < compact json {compact}");
+        assert!(raw_acc < compact, "raw acc {raw_acc} < compact json {compact}");
         assert!(
-            on_wire > raw_cbor,
-            "base64 costs: seam {on_wire} > pipe {raw_cbor}"
+            on_wire > raw_acc,
+            "base64 costs: seam {on_wire} > pipe {raw_acc}"
         );
-        // The payload there is a real byte string, not the mapping, and what crossed is the
+        // The payload there is a real byte cell, not the mapping, and what crossed is the
         // content BYTE FOR BYTE: the lift above found bytes (not text), and they are the same
-        // document the codec produced. That is the difference the byte path bought.
+        // value the codec produced. That is the difference the byte path bought.
         assert_eq!(lifted.bytes, content, "the pipe carried the content itself");
     }
 

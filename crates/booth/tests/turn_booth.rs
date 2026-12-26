@@ -46,9 +46,9 @@ fn turn_bin() -> String {
 /// order. The renderer's stand-in — a compiled body, because a script would need the frame
 /// vocabulary to say what it observed.
 ///
-/// THE VENUE'S HALF OF THE WIRE (ADR-0013 §3). The turn booth declares CBOR
+/// THE VENUE'S HALF OF THE WIRE (ADR-0013 §3). The turn booth declares acc
 /// (`register`'s `.encoded(…)`, exactly as production does), so its `data` arrives as
-/// `{"$cbor": "<base64>"}` — the shape the carrier forces on it, since every frame is
+/// `{"$acc": "<base64>"}` — the shape the carrier forces on it, since every frame is
 /// decoded into a `serde_json::Value` and a `Value` has no byte string. prism's
 /// `ui::decode_content` unwraps that at its edge; this fixture does the same, so the
 /// assertions below read what a RENDERER finally gets rather than an encoding accident.
@@ -59,13 +59,19 @@ struct Seen(Arc<std::sync::Mutex<Vec<Value>>>);
 impl Seen {
     fn push(&self, mut value: Value) {
         if let Some(bytes) = value.get("data").and_then(induction_guest::payload_bytes) {
-            match ciborium::from_reader::<Value, _>(bytes.as_slice()) {
-                Ok(decoded) => {
+            match induction_protocol::decode_acc_value(bytes.as_slice()) {
+                Ok((mut decoded, lifted)) => {
+                    if let Some(lifted) = lifted {
+                        assert!(
+                            lifted.embed(&mut decoded),
+                            "the turn emitted acc bytes outside a resolvable field"
+                        );
+                    }
                     if let Some(object) = value.as_object_mut() {
                         object.insert("data".to_string(), decoded);
                     }
                 }
-                Err(e) => panic!("the turn emitted an undecodable CBOR payload: {e}"),
+                Err(e) => panic!("the turn emitted an undecodable acc payload: {e}"),
             }
         }
         self.0
@@ -210,12 +216,12 @@ async fn boot_bare() -> (Engine, Seen) {
         .expect("engine boot");
     engine
         .register(
-            // Production's codec, exactly as `register` declares it (CBOR: one
-            // self-delimited document per frame). The concurrent reader routes both
-            // codecs, and a fixture that spoke JSON would leave the branch the stack
-            // actually runs untested.
+            // Production's codec, exactly as `register` declares it (acc: one unframed
+            // acc variant value per frame). The concurrent reader routes both codecs, and
+            // a fixture that spoke JSON would leave the branch the stack actually runs
+            // untested.
             BoothType::script(TURN_TYPE, "induction", turn_bin())
-                .encoded(aura_booth::Encoding::Cbor)
+                .encoded(aura_booth::Encoding::Acc)
                 // The production declaration (ADR-0046): one process, every round at
                 // once — a device's next message is served while one is running.
                 .unbounded()

@@ -72,6 +72,11 @@ Design lives in the wiki (`stateless-agent-architecture.md`, `krystallizer.md`) 
 
 - [x] The close is CHECKED against the channel — 2026-11-25, ADR-0018: `keep` is a claim, and nothing had ever asked whether the named rows exist. `TurnLog::verify` reads the channel (history, not the projection — an OPEN row is visible) and the close carries the verdict in its own record (`""` normally, `unverified: N row(s) …` otherwise). An unverified turn does NOT fail — "it failed" and "it cannot be trusted" are different sentences, and the record is where the second one goes — but a channel that cannot be read back IS a failure: books that cannot be checked are not closed. One GET per turn, zero tokens, no new store door. Cost of the shape: `missing_rows` (5 cases) — plus the smoke's turns now close through this read, so a broken read path fails a turn instead of hiding
 
+
+## The content codec is acc — 2026-12-26
+
+- [x] The content codec is acc ([ADR-0022](adr/0022-the-content-codec-is-acc.md)): `wire::Codec { Json, Acc }` with `cbor` parsed as a retired alias; `DECLARED = Codec::Acc`; `Codec::encode` through `induction_protocol::encode_acc_value`; `carried` wraps in `induction_guest::acc_payload` (`{"$acc": base64}`); ciborium leaves gravity-booth and the workspace. ADR-0013's measured table re-taken for acc (raw 5 256 B vs compact JSON 6 178 B; `$acc` seam 7 003 B). Witness: `wire::tests` (`both_encodings_decode_to_the_same_value`, `the_acc_payload_decodes_to_what_the_json_path_sent`, `the_names_are_json_or_acc_and_default_to_json`, `acc_is_smaller_than_json_for_a_real_frame`), `turn.rs::the_funnel_encodes_only_the_content_and_leaves_the_head_readable`, `the_four_payload_sizes`, and `turn_booth` (collector decodes `$acc`).
+
 ## Deferred
 
 - A FaaS driver — after the booth path is stable; another driver of the same function, not new code

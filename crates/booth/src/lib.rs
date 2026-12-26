@@ -84,7 +84,7 @@ pub fn turn_spec() -> String {
 pub async fn register(engine: &aura_engine::Engine) -> anyhow::Result<()> {
     let declared = match wire::DECLARED {
         wire::Codec::Json => aura_booth::Encoding::Json,
-        wire::Codec::Cbor => aura_booth::Encoding::Cbor,
+        wire::Codec::Acc => aura_booth::Encoding::Acc,
     };
     engine
         .register(

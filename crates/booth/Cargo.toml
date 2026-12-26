@@ -21,9 +21,9 @@ gravity-core = { path = "../core" }
 # two shapes is the drift ADR-0001 §7 exists to end.
 gravity-config = { path = "../config" }
 induction-guest = { git = "https://github.com/orbsh/induction", branch = "main" }
+induction-protocol = { git = "https://github.com/orbsh/induction", branch = "main" }
 anyhow.workspace = true
 serde_json.workspace = true
-ciborium.workspace = true
 ureq = { version = "3", features = ["json"] }
 # A run's journal is binary and k10r's run column is text: base64 is the one place the
 # two meet (ADR-0021).
@@ -41,7 +41,6 @@ axum = "0.8"
 aura-engine = { git = "https://github.com/orbsh/aura", branch = "main", default-features = false }
 aura-realm = { git = "https://github.com/orbsh/aura", branch = "main" }
 induction-host = { git = "https://github.com/orbsh/induction", branch = "main" }
-induction-protocol = { git = "https://github.com/orbsh/induction", branch = "main" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 futures = "0.3"
 
