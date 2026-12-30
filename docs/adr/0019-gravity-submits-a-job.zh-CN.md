@@ -19,7 +19,7 @@ ADR-0011 裁定技能的组合是一张图 —— 步骤、控制边、数据边
 
 ## 裁决
 
-**裁决 —— gravity 不跑图。它组装一个 `Job`，交给 realm 的 dispatch 门（`ctx.dispatch`）；realm 在临时 realm 里跑它并返回结果。`schematic` 与 gravity 的 `plan` / `ready` / `advance` 退场。ADR-0011 的形状不变；挪走的是运行时 —— 挪出摊位。**
+**裁决 —— gravity 不跑图。它组装一个 `Job`，交给 realm 的 dispatch 门（`ctx.submit`）；realm 在临时 realm 里跑它并返回结果。`schematic` 与 gravity 的 `plan` / `ready` / `advance` 退场。ADR-0011 的形状不变；挪走的是运行时 —— 挪出摊位。**
 
 ### 1. 一次轮次就是一个 job
 
@@ -29,7 +29,7 @@ ADR-0011 裁定技能的组合是一张图 —— 步骤、控制边、数据边
 - **需要图的步骤去调用图。** 组合是一张图的技能，提交**一个** op —— 目标是 `score` 摊位，代码行就是那段程序 —— 而不是把 job 塑成图的样子。图自己的边留在图里，job 保持是一张清单。
 - **placement、scope、resources 顺带就有了。** 它们是信封字段；gravity 不再在计划里发明一套说法。
 
-### 2. `ctx.dispatch`，承载它的那个键
+### 2. `ctx.submit`（aura ADR-0065 §5 从 `ctx.dispatch` 改名），承载它的那个键
 
 桥上多一个键：`dispatch`。参数是一个 JSON 形状的 `Job`，回答是 `JobOutcome`（`job`、`booth`、`realm`、`placement`、`nodes`、`ops`、`destroyed`）。三条规则，全归门所有：
 
@@ -64,7 +64,7 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 - **第 2 步的单 op 情形**（2026-12-03）：`crates/booth/src/job.rs` 负责组装信封——ops 按序、`executor` = `mount/<session>`、`entry` = `execute`、操作脚本作为**参数**（`args.code`，ADR-0002）、`code` 引用留空，因为本体的代码是数据而不是地址（ADR-0027 是远端的规矩）。`run_one` 是那道缝：每次调用——`run` 和计划的 step 一样——都以单 op job 的形式走门，工具的答案就是这个 op 的值。
 - **直连路径已删除**（2026-12-07）：`Doors::mount` 不再存在，`World` 不再带 flag，`GRAVITY_DISPATCH` 不再是任何东西的名字。那道迁移用的桥是 2026-12-03 的 flag，只为一条理由保留——两条路径必须先在真实部署上被看到一致，旧的那条才能走——而它们一致过，在 venue smoke 上（比较记录见 `gravity 33ff60a`）。两条路径就是两套行为，走得少的那条就是会坏的那条：比较中出的故障正是如此，一个 op 从 job 的 realm 到达节点后再也没有应答，而同一行的直连调用一秒就答。一轮就绪的调用仍然作为一个 job、每个调用一个 op 出行（§6）；门若拒绝整轮，现在记作每个 op 的失败，而不是整轮失败——运行的日志是失败唯一不能丢的东西。
 - **接缝时发现 job 做不到的事**：一个 op 只用它自己的静态 `args` 被调用，op N 的值不会流进 op N+1（`crates/realm/src/dispatch.rs` —— 每步都是 `call(target, entry, op.call.args)`）。Job 按设计没有数据边，所以"带数据流的计划变成同一 job 里的 N 个 op"是**假的**：输入在组装时已知的步骤可以，后一步要读前一步输出的计划不行。那种轮次必须让图留在摊位里——score 载体——这是 §1 的裁决，不是可以糊过去的缺陷。
-- **第 3 步的裁决**（2026-12-04）：`send` 不成为 op。gravity 是一个摊位，桥上有 `dispatch`，因此"装 job、提交 job"和"发一条消息"都是它自己的动作：前者走 `ctx.dispatch`，后者走 `ctx` 的 emit。信封不需要新增"非工具调用"的 op 类型，`schematic::Kind::Send` 随之失去存在的理由——把身份交给一个约定名的内置摊位会答错"谁在发"。
+- **第 3 步的裁决**（2026-12-04）：`send` 不成为 op。gravity 是一个摊位，桥上有 `submit`，因此"装 job、提交 job"和"发一条消息"都是它自己的动作：前者走 `ctx.submit`，后者走 `ctx` 的 emit。信封不需要新增"非工具调用"的 op 类型，`schematic::Kind::Send` 随之失去存在的理由——把身份交给一个约定名的内置摊位会答错"谁在发"。
 - **第 2 步的多 op 情形**（2026-12-04）：`drive` 在跑任何东西之前先把这一轮所有就绪的调用收齐，把整轮作为一个 job 送出去——每个调用一个 op，按计划里的顺序。这恰好合法，因为 §6 那条限制说的是 op 之间的数据：一轮组装的时候 fold 已经把每个激活的输入解析好了，所以一轮没有数据边要携带，下一轮再由上一轮答出的值组装。trace 不变——相同的条目、相同的失败——因为 `dispatch_round` 按 op 逐个报告，而 `run_one` 是按调用逐个报告。
 - **第 1 步，两条传输都已闭合**（2026-12-04）：这个键一开始就能到 induction 的摊位体（`Arm::Dispatch`），但 effector 自己的 host-op 表里没有它——所以体跑在常驻 steel/python 或拨进来的节点上的摊位，根本不能 dispatch。`HostOp::Dispatch` 补上了这一面（`effector a527926`），信封作为**数据**搬运，提交者 `booth` 在门看到它之前就由被路由到的实例覆写（`aura b993bbb`）。门按设计阻塞，所以 resolver 让它在阻塞线程上跑。由 `aura/crates/engine/tests/remote_effector.rs::a_remote_booth_dispatches_a_job_through_the_door` 锁住。gravity 自己走的是 induction 那条，所以 gravity 里什么都没改。
 - **第 4 步，折叠**（2026-12-07，ADR-0021）：`schematic` 离开了 `Cargo.toml`，`plan` / `ready` / `advance` / `plan_hash` 离开了 `tools.rs`。折叠现在是一个 score 程序，宿主是 `crates/booth/src/plan.rs`；`send` 是宿主的操作而不是图里的一种 kind，就地作答（booth 自己 `ctx` 上的 emit），正与第 3 步的裁决一致。§6 的那条限制只改变了折叠里一**相**的形状：引擎交出一相，这一相的调用成为一个 job、每个调用一个 op，下一相由那个 job 答出的值组装——门从不替 op 之间携带数据。
@@ -89,7 +89,7 @@ job 是一次性的。`request` —— 一个可能几天后才回来的声明�
 
 - **这一步的回程在门的接缝上有见证**：`crates/booth/tests/park_resume.rs` 跑一次 `run`，门答出载体那个挂起值，再用带 `resume` 的同一调用跑第二次 —— 穿过 gravity 的两道门（直接调挂载、以及 job 信封）。它钉住的是 gravity 自己这一半：挂起值原样透传、第二次调用落到**同一个**挂载、**同一份**脚本、journal 在参数里、答案作为那次调用的值回来。
 
-页面那一半已经有见证：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。另一半——**在节点上**挂起并被跑两趟的 score 一步——查下来并不存在：节点的 `ctx.dispatch` 按名字被拒（job 的 realm 是临时的，只有引擎按名字打开的 realm 才有门），其余线上算子都不会等，所以节点上的 run 从不挂起（effector ADR-0008，正因如此被否决）。等待属于 booth：那是 `request` 一步。这些都不改的是存储侧：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。这见证改不了的是存储侧：`turnlog_tests` 钉住续跑状态从等待行读回、没在等待的 turn 按名字拒绝、以及同一个 turn 的行在续开的收尾之后仍然在。
+页面那一半已经有见证：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。另一半——**在节点上**挂起并被跑两趟的 score 一步——查下来并不存在：节点的 `ctx.submit` 按名字被拒（job 的 realm 是临时的，只有引擎按名字打开的 realm 才有门），其余线上算子都不会等，所以节点上的 run 从不挂起（effector ADR-0008，正因如此被否决）。等待属于 booth：那是 `request` 一步。这些都不改的是存储侧：`scripts/smoke-venue.sh` 的第三轮在一个真实的 `request` 上停下一个 run，把 venue 画出来的 bundle 当消息收到，在 bundle 带着的地址上作答，run 于是跑完。这见证改不了的是存储侧：`turnlog_tests` 钉住续跑状态从等待行读回、没在等待的 turn 按名字拒绝、以及同一个 turn 的行在续开的收尾之后仍然在。
 
 
 ## 后果

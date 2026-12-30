@@ -126,7 +126,23 @@ pub async fn register(engine: &aura_engine::Engine) -> anyhow::Result<()> {
                 .gated()
                 // The shell a renderer connects to: the layout is the application's answer, and
                 // this booth is the application in this stack.
-                .on_as("ui:connect", "device", "shell"),
+                .on_as("ui:connect", "device", "shell")
+                // ADR-0065 §1: the events this booth publishes. The fixed vocabulary is
+                // named; the data protocol's delta event is CHOSEN BY THE CALLER
+                // (`turn.rs`'s `Out::Data(event)` — "gravity owns no event names"), so the
+                // declaration carries the pattern `**` for it.
+                .declares_emit("ui:turn")
+                .declares_emit("ui:turn.opened")
+                .declares_emit("ui:turn.done")
+                .declares_emit("ui:turn.error")
+                .declares_emit("ui:run.page")
+                .declares_emit("ui:run.done")
+                .declares_emit("ui:gravity-model.saved")
+                .declares_emit("ui:gravity-model.error")
+                .declares_emit("ui:gravity-model.notice")
+                .declares_emit("ui:gravity-model.screen")
+                .declares_emit("ui:layout")
+                .declares_emit("**"),
         )
         .await?;
     Ok(())

@@ -16,7 +16,7 @@
 //! stable prefix, so the same bytes ride every turn.
 //!
 //! Two kinds of door, one dispatch: [`Doors`] is the seam. The turn owns the
-//! implementation (HTTP for k10r, `ctx.dispatch` for code); this module owns
+//! implementation (HTTP for k10r, `ctx.submit` for code); this module owns
 //! the list, the argument reading and the error vocabulary, which is what the
 //! tests pin. There is ONE way to run code — a job at the realm's door — because
 //! two ways is two behaviours, and the one that is travelled less is the one that
@@ -512,7 +512,7 @@ pub trait Doors {
     /// a snapshot replaces the previous one, it does not append to it.
     fn put(&mut self, url: &str, body: &Value) -> Result<Value, String>;
     fn get(&mut self, url: &str) -> Result<Value, String>;
-    /// `ctx.dispatch(job)` — hand the realm a job and read the `JobOutcome`
+    /// `ctx.submit(job)` — hand the realm a job and read the `JobOutcome`
     /// (aura ADR-0056). EVERY code execution travels this way: the realm owns the
     /// realm, the order and the destroy, and what comes back says what each op
     /// answered. There is no second door, by decision (ADR-0019 §5).

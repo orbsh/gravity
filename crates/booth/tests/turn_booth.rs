@@ -234,7 +234,21 @@ async fn boot_bare() -> (Engine, Seen) {
                 .on_as("ui:connect", "device", "shell")
                 // The cancel, exactly as `register` declares it: key-less, so it lands on the
                 // type's singleton instance — the one that is never busy while a turn runs.
-                .on_as("ui:turn.cancel", "", "cancel"),
+                .on_as("ui:turn.cancel", "", "cancel")
+                // ADR-0065 §1, exactly as `register` declares it: the fixed vocabulary plus
+                // the pattern `**` for the caller-named data delta event.
+                .declares_emit("ui:turn")
+                .declares_emit("ui:turn.opened")
+                .declares_emit("ui:turn.done")
+                .declares_emit("ui:turn.error")
+                .declares_emit("ui:run.page")
+                .declares_emit("ui:run.done")
+                .declares_emit("ui:gravity-model.saved")
+                .declares_emit("ui:gravity-model.error")
+                .declares_emit("ui:gravity-model.notice")
+                .declares_emit("ui:gravity-model.screen")
+                .declares_emit("ui:layout")
+                .declares_emit("**"),
         )
         .await
         .unwrap();
@@ -265,6 +279,7 @@ async fn boot_bare() -> (Engine, Seen) {
                     wildcard: true,
                     auth: false,
                     delivery: aura_booth::Delivery::Durable,
+                    priority: 0,
                 },
                 ReceiveDecl {
                     event: "turn.delta".into(),
@@ -273,9 +288,12 @@ async fn boot_bare() -> (Engine, Seen) {
                     wildcard: false,
                     auth: false,
                     delivery: aura_booth::Delivery::Durable,
+                    priority: 0,
                 },
             ],
             concurrency: aura_booth::Concurrency::Queued,
+            emits: Vec::new(),
+            dispatches: Vec::new(),
         })
         .await
         .unwrap();

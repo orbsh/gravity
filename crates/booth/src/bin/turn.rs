@@ -3011,11 +3011,12 @@ impl Doors for VenueDoors<'_, '_> {
     }
 
     fn dispatch(&mut self, job: Value) -> Result<Value, String> {
-        // The realm's door (aura ADR-0056): it mints a realm of its own, runs
-        // the ops in order, destroys it, and answers what each op said.
+        // The realm's door (aura ADR-0056, named ctx.submit by ADR-0065 §5):
+        // it mints a realm of its own, runs the ops in order, destroys it,
+        // and answers what each op said.
         self.ctx
-            .dispatch(job)
-            .map_err(|e| format!("dispatch: {e}"))
+            .submit(job)
+            .map_err(|e| format!("submit: {e}"))
     }
 }
 
