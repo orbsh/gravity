@@ -618,7 +618,7 @@ async fn a_turn_takes_the_next_round_while_it_is_still_running() {
     settle(&seen).await;
 
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let quick = surface.fetch_session(8, gravity_core::surface::default_member()).await.unwrap();
+    let quick = surface.fetch_session(8, gravity_core::surface::default_member(), None).await.unwrap();
     assert_eq!(
         quick
             .increment
@@ -763,7 +763,7 @@ async fn a_cancelled_turn_stops_and_closes_no_turn() {
     // show: that is the difference between "stopped" and "forgotten" (k10r ADR-0024).
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
     let session = surface
-        .fetch_session(7, gravity_core::surface::default_member())
+        .fetch_session(7, gravity_core::surface::default_member(), None)
         .await
         .unwrap();
     assert!(
@@ -804,7 +804,7 @@ async fn the_exchange_lands_after_the_stream_ends() {
     // and the answer are two rows of the same turn, each with the clock it was
     // written on, and the turn is CLOSED — that is what makes them readable.
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     assert_eq!(view.increment.len(), 2, "question and answer, nothing else");
     assert_eq!(view.increment[0].1.role.as_deref(), Some("user"));
     assert_eq!(view.increment[0].1.content, "hi");
@@ -858,7 +858,7 @@ async fn failed_provider_appends_nothing() {
     );
 
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     assert!(view.increment.is_empty(), "a failed turn appends nothing");
 }
 
@@ -1215,7 +1215,7 @@ async fn two_calls_in_one_round_reach_the_model_as_one_round() {
     // directly after the assistant's `tool_calls` and would be rejected three
     // turns later. The line is self-describing so a reader is not parsing it.
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     // The whole KEY, not the sub: since k10r ADR-0024 a row's position is
     // `(turn, ts_ms, sub)`, and each row carries the clock it was written on.
     type Row = ((u64, u64), Option<String>, u8, String);
@@ -1292,7 +1292,7 @@ async fn a_provider_that_never_stops_asking_for_tools_fails_the_turn() {
     // Nothing appended: a turn that never produced content is not an
     // exchange (the oldest rule, through the loop's failure path).
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     assert!(view.increment.is_empty(), "a failed turn appends nothing");
 }
 
@@ -1327,7 +1327,7 @@ async fn the_compression_branch_lands_the_served_summary() {
         .unwrap();
     assert_eq!(deltas.join(""), "hello world", "the answer still streams");
 
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     assert_eq!(
         view.summary.as_deref(),
         Some("compressed span"),
@@ -1376,7 +1376,7 @@ async fn a_wake_folds_a_span_that_no_turn_is_watching() {
     // The product lands off the entry's stack (ADR-0016 §5 — the wake does not wait for its own
     // branch either), so the test polls the store instead of reading a return value.
     let mut view = surface
-        .fetch_session(7, gravity_core::surface::default_member())
+        .fetch_session(7, gravity_core::surface::default_member(), None)
         .await
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -1385,7 +1385,7 @@ async fn a_wake_folds_a_span_that_no_turn_is_watching() {
     {
         tokio::time::sleep(Duration::from_millis(50)).await;
         view = surface
-            .fetch_session(7, gravity_core::surface::default_member())
+            .fetch_session(7, gravity_core::surface::default_member(), None)
             .await
             .unwrap();
     }
@@ -1635,7 +1635,7 @@ async fn the_venue_route_draws_a_turn_nobody_pulls() {
 
     // And the exchange landed: the stream was live enough to be a turn.
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     assert_eq!(
         view.increment
             .last()
@@ -2474,7 +2474,7 @@ async fn a_cold_call_compacts_the_rounds_it_already_used() {
 
     // And the history still holds one row per successful call, compaction or not.
     let surface = gravity_core::surface::HttpSurface::new(&store_url);
-    let view = surface.fetch_session(7, gravity_core::surface::default_member()).await.unwrap();
+    let view = surface.fetch_session(7, gravity_core::surface::default_member(), None).await.unwrap();
     let rows: Vec<(Option<String>, String)> = view
         .increment
         .iter()
@@ -2985,4 +2985,128 @@ async fn a_rename_reaches_the_row_without_touching_since() {
         "the venue's latest statement about the name is the one stored: {member}"
     );
 
+}
+
+/// The keyword embedder: `alpha` / `beta` land on their own node, anything
+/// else on nothing. A stand-in for the model, so the utterance-keyed
+/// background (k10r ADR-0031 §6) can land in a test.
+struct KeywordEmbedder;
+
+impl mem_core::Embedder for KeywordEmbedder {
+    fn dims(&self) -> usize {
+        3
+    }
+
+    fn embed(&self, text: &str) -> Result<Vec<f32>, mem_core::EmbedError> {
+        let lowered = text.to_ascii_lowercase();
+        Ok(if lowered.contains("alpha") {
+            vec![1.0, 0.0, 0.0]
+        } else if lowered.contains("beta") {
+            vec![0.0, 1.0, 0.0]
+        } else {
+            vec![0.0, 0.0, 1.0]
+        })
+    }
+}
+
+/// `mem_server` with an embedder attached, so the session read's `?q=` recall
+/// can land.
+async fn mem_server_with_embedder() -> String {
+    let dir = tempfile::TempDir::new().unwrap();
+    let engine: Option<Arc<dyn mem_core::Embedder>> = Some(Arc::new(KeywordEmbedder));
+    let app = mem_server::open_with(dir.path().to_path_buf(), engine).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    std::mem::forget(dir);
+    format!("http://{addr}")
+}
+
+/// An SSE stub that records every request body and answers one fixed reply.
+async fn sse_server_recording(reply: &'static str) -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+    let bodies: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorder = bodies.clone();
+    let app = axum::Router::new().route(
+        "/chat/completions",
+        axum::routing::post(move |body: axum::body::Bytes| {
+            let bodies = recorder.clone();
+            async move {
+                let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                bodies.lock().unwrap().push(parsed);
+                let payload = json!({ "choices": [{ "delta": { "content": reply } }] });
+                let sse = format!("data: {payload}\n\ndata: [DONE]\n\n");
+                axum::response::Response::builder()
+                    .header("content-type", "text/event-stream")
+                    .body(axum::body::Body::from(sse))
+                    .unwrap()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}"), bodies)
+}
+
+/// k10r ADR-0031 §6 (PLAN 6c): the user's utterance rides the session read as
+/// `?q=`, the recalled block goes into the prompt BEFORE the user's message,
+/// and it is written as the turn's FIRST row (role system, kind BACKGROUND) —
+/// so the next read reproduces it byte-for-byte.
+#[tokio::test]
+async fn the_utterance_keyed_background_is_injected_and_written_as_the_turns_first_row() {
+    let store_url = mem_server_with_embedder().await;
+    let ingest_url = format!("{store_url}/memories/37");
+    tokio::task::spawn_blocking(move || {
+        ureq::post(&ingest_url)
+            .send_json(json!([["alpha", "thing", {}, "IS", {}, "beta", "thing", {}]]))
+            .expect("the fact lands");
+    })
+    .await
+    .unwrap();
+    let (endpoint, bodies) = sse_server_recording("noted").await;
+    let (engine, seen) = boot(&store_url, &endpoint).await;
+
+    let deltas = run_turn(&engine, &seen, turn_args_in(7, "what about alpha?"))
+        .await
+        .unwrap();
+    assert_eq!(deltas.join(""), "noted");
+
+    // The prompt: the background block is a system message right BEFORE the
+    // user's message, and it is k10r's rendering of the landed community.
+    let bodies = bodies.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 1, "one inference round");
+    let messages = bodies[0]["messages"].as_array().expect("messages");
+    let n = messages.len();
+    assert_eq!(messages[n - 1]["role"], "user");
+    assert_eq!(messages[n - 1]["content"], "what about alpha?");
+    assert_eq!(messages[n - 2]["role"], "system");
+    let block = messages[n - 2]["content"]
+        .as_str()
+        .expect("the background block text")
+        .to_string();
+    assert!(
+        block.contains("alpha") && block.contains("-[IS]->"),
+        "the landed community rendered by k10r: {block}"
+    );
+
+    // The log: the block is the turn's FIRST row, and the next read's
+    // projection reproduces it byte-for-byte ahead of the user's row.
+    let surface = gravity_core::surface::HttpSurface::new(&store_url);
+    let view = surface
+        .fetch_session(7, gravity_core::surface::default_member(), None)
+        .await
+        .unwrap();
+    assert_eq!(view.increment.len(), 3, "prelude + question + answer");
+    assert_eq!(view.increment[0].1.role.as_deref(), Some("system"));
+    assert_eq!(
+        view.increment[0].1.kind,
+        mem_core::channel::kind::BACKGROUND,
+        "the prelude keeps its kind"
+    );
+    assert_eq!(
+        view.increment[0].1.content, block,
+        "byte-for-byte on the next read"
+    );
+    assert_eq!(view.increment[1].1.role.as_deref(), Some("user"));
+    assert_eq!(view.increment[1].1.content, "what about alpha?");
 }

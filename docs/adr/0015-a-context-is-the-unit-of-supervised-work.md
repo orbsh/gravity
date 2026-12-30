@@ -54,7 +54,8 @@ turn per invocation.**
 
 3. **The store decides what a turn is shown, and a program is shown no transcript.**
    `GET …/members/{m}/session` is where the decision lives. For a PERSON the projection carries the
-   record — head, summary, increment. For an AGENT (`member_role::AGENT`) it carries the head and
+   record — head, summary, increment, and the utterance-keyed background when the read names the
+   utterance (k10r ADR-0031 §6). For an AGENT (`member_role::AGENT`) it carries the head and
    nothing else, and its rows stay in the log as the supervision record a person opens. The
    asymmetry is about INSTRUCTION: a person issues instructions that change the context in ways
    nobody can predict, so the model needs part of the conversation to follow them; a program runs a

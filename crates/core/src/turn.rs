@@ -32,8 +32,12 @@ pub async fn turn(
     let channel_id = input.channel_id;
     let member_id = input.member_id;
 
-    // 1. Fetch the session projection (head + checkpoint + increment).
-    let view = store.fetch_session(channel_id, member_id).await?;
+    // 1. Fetch the session projection (head + checkpoint + increment), plus the
+    // utterance-keyed background k10r recalls with the user's own words
+    // (k10r ADR-0031 §6).
+    let view = store
+        .fetch_session(channel_id, member_id, Some(&input.user_message))
+        .await?;
 
     // 2. Assemble the prompt: the head first (initialization memory, the
     // long-horizon layer k10r rendered), then the summary (if any) as a
@@ -61,6 +65,15 @@ pub async fn turn(
             // (the same fallback the wire had before the name moved).
             role: row.role.clone().unwrap_or_else(|| "user".into()),
             content: row.content.clone(),
+        });
+    }
+    // The utterance-keyed background, BEFORE the user's message (k10r ADR-0031
+    // §6): k10r rendered it, so it is injected as-is as the system block the
+    // model reads right before the question.
+    if let Some(background) = &view.background {
+        messages.push(WireMessage {
+            role: "system".into(),
+            content: background.clone(),
         });
     }
     messages.push(WireMessage {

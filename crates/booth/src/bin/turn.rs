@@ -1174,17 +1174,35 @@ fn turn(
     // `scope` names the memory this turn is about — a deployment fact the caller states, the way it
     // states its channel. What the projection CARRIES from it (head, owed, the record) is still
     // k10r's decision.
-    let url = format!(
+    let mut url = format!(
         "{store_url}/channels/{channel_id}/members/{}/session?format={}&scope={}",
         turn.member_id,
         format.name(),
         turn.memory_scope
     );
+    // k10r ADR-0031 §6: the user's utterance rides the session read as `?q=`;
+    // the block k10r recalls with those words comes back as `background`.
+    // A resumed turn has no new utterance and asks for no block.
+    if !user_message.is_empty() {
+        url.push_str(&format!(
+            "&q={}",
+            gravity_core::surface::encode_query_component(&user_message)
+        ));
+    }
     let resp = ureq::get(&url)
         .call()
         .context("turn: mem-server session request failed")?;
     let view: Value =
         serde_json::from_reader(resp.into_body().into_reader()).context("turn: bad session projection")?;
+    // k10r ADR-0031 §6: the utterance-keyed background block — rendered by
+    // k10r, injected as-is before the user's message; absent/null when nothing
+    // landed or the read carried no utterance.
+    let background: Option<String> = view
+        .get("background")
+        .and_then(|b| b.get("text"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
 
     // 2. Prompt assembly. The head arrives RENDERED (k10r's own text — no
     // wrapper of ours), the summary is the compression point, and every
@@ -1249,6 +1267,12 @@ fn turn(
     // below): the person said what they had to say on the first pass, and repeating it would put
     // words in their mouth.
     if resume.is_none() {
+        // k10r ADR-0031 §6: the utterance-keyed background goes BEFORE the
+        // user's message — the system block the model reads right before the
+        // question; k10r rendered it, so it is injected as-is.
+        if let Some(block) = &background {
+            messages.push(json!({ "role": "system", "content": block }));
+        }
         messages.push(json!({ "role": "user", "content": user_message }));
     }
 
@@ -1304,15 +1328,35 @@ fn turn(
             (log, rows)
         }
         None => {
-            let (log, question) = TurnLog::open(
-                &turn.store_url,
-                channel_id,
-                &user_message,
-                Role::User,
-                Kind::Text,
-                &turn.member_id,
-            )?;
-            (log, vec![question])
+            // k10r ADR-0031 §6: when the read landed a background block, it is
+            // the turn's FIRST row (role SYSTEM, kind BACKGROUND) — ahead of
+            // the utterance — so the next read's increment reproduces the same
+            // prompt prefix; the question follows under the same turn id.
+            match background.as_deref() {
+                Some(block) => {
+                    let (mut log, prelude) = TurnLog::open(
+                        &turn.store_url,
+                        channel_id,
+                        block,
+                        Role::System,
+                        Kind::Background,
+                        &turn.member_id,
+                    )?;
+                    let question = log.row(Role::User, Kind::Text, &user_message)?;
+                    (log, vec![prelude, question])
+                }
+                None => {
+                    let (log, question) = TurnLog::open(
+                        &turn.store_url,
+                        channel_id,
+                        &user_message,
+                        Role::User,
+                        Kind::Text,
+                        &turn.member_id,
+                    )?;
+                    (log, vec![question])
+                }
+            }
         }
     };
     // The turn's identity on the wire is the log key's first two segments: an id is
@@ -3921,9 +3965,13 @@ impl<'a> TurnLog<'a> {
                     "role": role.code(),
                     "kind": kind.code(),
                     "content": content,
-                    // The opening row is the human's own words, so it is THEIRS — this is the row
-                    // the attribution is read from most often.
-                    "sender": user,
+                    // The human's own words are theirs; everything the turn itself
+                    // writes is the agent's — the same rule `row` applies.
+                    "sender": if role == Role::User {
+                        user
+                    } else {
+                        gravity_core::AGENT_MEMBER
+                    },
                 })
                 .to_string(),
             )

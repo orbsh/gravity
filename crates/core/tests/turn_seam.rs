@@ -41,7 +41,7 @@ async fn turn_with(
     input: TurnInput,
 ) -> anyhow::Result<String> {
     let view = store
-        .fetch_session(input.channel_id, input.member_id)
+        .fetch_session(input.channel_id, input.member_id, Some(&input.user_message))
         .await?;
 
     let mut messages: Vec<WireMessage> = Vec::new();
@@ -61,6 +61,12 @@ async fn turn_with(
         messages.push(WireMessage {
             role: row.role.clone().unwrap_or_else(|| "user".into()),
             content: row.content.clone(),
+        });
+    }
+    if let Some(background) = &view.background {
+        messages.push(WireMessage {
+            role: "system".into(),
+            content: background.clone(),
         });
     }
     messages.push(WireMessage {
@@ -113,7 +119,7 @@ async fn seam_contract(store: &dyn MemorySurface) {
     .await
     .unwrap_err();
     assert!(err.to_string().contains("LLM down"));
-    let view = store.fetch_session(ch, m).await.unwrap();
+    let view = store.fetch_session(ch, m, None).await.unwrap();
     assert!(view.increment.is_empty(), "failed turn must not append");
 
     // A successful turn appends user+assistant under one ts.
@@ -129,7 +135,7 @@ async fn seam_contract(store: &dyn MemorySurface) {
     )
     .await
     .unwrap();
-    let view = store.fetch_session(ch, m).await.unwrap();
+    let view = store.fetch_session(ch, m, None).await.unwrap();
     assert_eq!(view.increment.len(), 2);
     assert_eq!(
         view.increment[0].0.ts_ms, view.increment[1].0.ts_ms,
@@ -197,7 +203,7 @@ async fn head_is_rendered_by_both_surfaces() {
         .await
         .unwrap();
     let local = in_process
-        .fetch_session(7, gravity_core::surface::default_member())
+        .fetch_session(7, gravity_core::surface::default_member(), None)
         .await
         .unwrap();
 
@@ -230,7 +236,7 @@ async fn head_is_rendered_by_both_surfaces() {
         .await
         .unwrap();
     let remote = http
-        .fetch_session(7, gravity_core::surface::default_member())
+        .fetch_session(7, gravity_core::surface::default_member(), None)
         .await
         .unwrap();
 
@@ -271,11 +277,109 @@ async fn checkpoint_flows_through_surface() {
         .unwrap();
     let surface = InProcessSurface::wrap(stores);
     let view = surface
-        .fetch_session(3, gravity_core::surface::default_member())
+        .fetch_session(3, gravity_core::surface::default_member(), None)
         .await
         .unwrap();
     assert_eq!(view.coverage_ts, 100);
     assert_eq!(view.summary.as_deref(), Some("compressed"));
     assert_eq!(view.increment.len(), 1);
     assert_eq!(view.increment[0].1.content, "new");
+}
+
+/// A deterministic stand-in for the embedding model: `alpha` / `beta` land on
+/// their own node, everything else lands on nothing.
+struct KeywordEmbedder;
+
+impl mem_core::Embedder for KeywordEmbedder {
+    fn dims(&self) -> usize {
+        3
+    }
+
+    fn embed(&self, text: &str) -> Result<Vec<f32>, mem_core::EmbedError> {
+        let lowered = text.to_ascii_lowercase();
+        Ok(if lowered.contains("alpha") {
+            vec![1.0, 0.0, 0.0]
+        } else if lowered.contains("beta") {
+            vec![0.0, 1.0, 0.0]
+        } else {
+            vec![0.0, 0.0, 1.0]
+        })
+    }
+}
+
+/// k10r ADR-0031 §6: the utterance-keyed background block is answered by BOTH
+/// surfaces from the same mem-core recall — the in-process graph carries the
+/// embedder directly, the HTTP door gets it in `open_with` — so the same
+/// utterance returns the same bytes, and no utterance (or one that lands on
+/// nothing) returns no block.
+#[tokio::test]
+async fn background_is_the_same_block_on_both_surfaces() {
+    use std::sync::Arc;
+
+    let fact = || FactTuple::from_json(r#"["alpha","thing",{},"IS",{},"beta","thing",{}]"#).unwrap();
+    let m = gravity_core::surface::default_member();
+
+    // In-process: the graph carries the embedder (the recall lands on it).
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut stores = mem_core::open_service(dir.path()).unwrap();
+    stores.graph = stores.graph.with_embedder(Arc::new(KeywordEmbedder));
+    stores.graph.ingest(1, &fact()).unwrap();
+    let in_process = InProcessSurface::wrap(stores);
+
+    // HTTP: the same corpus through the door, the same embedder in `open_with`.
+    let dir2 = tempfile::TempDir::new().unwrap();
+    let engine: Option<Arc<dyn mem_core::Embedder>> = Some(Arc::new(KeywordEmbedder));
+    let app = mem_server::open_with(dir2.path().to_path_buf(), engine).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let base = format!("http://{addr}");
+    let status = reqwest::Client::new()
+        .post(format!("{base}/memories/1"))
+        .json(&serde_json::json!([[
+            "alpha",
+            "thing",
+            {},
+            "IS",
+            {},
+            "beta",
+            "thing",
+            {}
+        ]]))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(status, reqwest::StatusCode::OK);
+    let http = gravity_core::surface::HttpSurface::new(&base);
+
+    let local = in_process
+        .fetch_session(7, m, Some("what about alpha?"))
+        .await
+        .unwrap();
+    let remote = http
+        .fetch_session(7, m, Some("what about alpha?"))
+        .await
+        .unwrap();
+    assert!(
+        local
+            .background
+            .as_deref()
+            .is_some_and(|block| block.contains("alpha") && block.contains("-[IS]->")),
+        "the utterance landed and the block is the rendered community: {:?}",
+        local.background
+    );
+    assert_eq!(
+        local.background, remote.background,
+        "both surfaces answer the same background block, byte for byte"
+    );
+
+    // No utterance: no block. An utterance that lands on nothing: no block.
+    let none = in_process.fetch_session(7, m, None).await.unwrap();
+    assert!(none.background.is_none(), "no utterance, no block");
+    let empty = in_process
+        .fetch_session(7, m, Some("unrelated weather"))
+        .await
+        .unwrap();
+    assert!(empty.background.is_none(), "nothing landed, no block");
 }

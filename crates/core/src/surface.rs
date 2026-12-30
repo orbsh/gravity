@@ -18,6 +18,24 @@ use mem_core::channel::MessageKey;
 /// mem-core dependency for one constant.
 pub use mem_core::channel::{DEFAULT_MEMBER_NAME, default_member};
 
+/// Percent-encode one query-string value: the RFC 3986 unreserved set stays as
+/// it is, every other byte becomes `%XX` over UTF-8. The user's utterance rides
+/// the session read as `?q=` (k10r ADR-0031 §6) and a question can hold
+/// spaces, `&`, `#` or newlines; one encoder, shared by both surfaces that
+/// build the session URL.
+pub fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
 /// How k10r represents a memory answer (ADR-0010 §5).
 ///
 /// `struct` is deliberately NOT a variant: it hands back the fact DATA for a
@@ -130,6 +148,10 @@ pub enum Kind {
     Text = mem_core::channel::kind::TEXT,
     ToolCall = mem_core::channel::kind::TOOL_CALL,
     ToolResult = mem_core::channel::kind::TOOL_RESULT,
+    /// k10r ADR-0031 §6: the utterance-keyed background block, written as the
+    /// turn's FIRST row (role `System`) ahead of the utterance so the next
+    /// read's increment reproduces it byte-for-byte.
+    Background = mem_core::channel::kind::BACKGROUND,
 }
 
 impl Kind {
@@ -146,6 +168,7 @@ impl TryFrom<u8> for Kind {
             mem_core::channel::kind::TEXT => Kind::Text,
             mem_core::channel::kind::TOOL_CALL => Kind::ToolCall,
             mem_core::channel::kind::TOOL_RESULT => Kind::ToolResult,
+            mem_core::channel::kind::BACKGROUND => Kind::Background,
             other => return Err(other),
         })
     }
@@ -197,6 +220,11 @@ pub struct SessionProjection {
     pub coverage_ts: u64,
     pub summary: Option<String>,
     pub increment: Vec<(MessageKey, ViewRow)>,
+    /// k10r ADR-0031 §6: the utterance-keyed background block — one recall
+    /// asked with the user's own words at this read, rendered by k10r, to be
+    /// placed in the prompt BEFORE the user's message. `None` when the read
+    /// carried no utterance or the recall showed nothing.
+    pub background: Option<String>,
     /// The policy's verdict when one fired; `None` = build the context from
     /// the records alone.
     pub compress: Option<Compression>,
@@ -209,12 +237,17 @@ pub struct SessionProjection {
 /// noise at this seam.
 #[async_trait::async_trait]
 pub trait MemorySurface: Send + Sync {
-    /// The projection read (head + checkpoint + increment).
+    /// The projection read (head + checkpoint + increment), plus — when the
+    /// caller names the user's utterance (k10r ADR-0031 §6) — the background
+    /// block k10r recalls with those words.
     async fn fetch_session(
         &self,
         channel_id: u64,
         // k10r's member id is the user's uuid (k10r ADR-0025): an identity, not a counter.
         member_id: mem_core::Uuid7,
+        /// The user's utterance: the session read's `?q=` (k10r ADR-0031 §6).
+        /// `None` = no background block (a plain projection read).
+        utterance: Option<&str>,
     ) -> anyhow::Result<SessionProjection>;
 
     /// Append one log entry; returns the full key (the delta record).
@@ -285,6 +318,7 @@ impl MemorySurface for InProcessSurface {
         &self,
         channel_id: u64,
         member_id: mem_core::Uuid7,
+        utterance: Option<&str>,
     ) -> anyhow::Result<SessionProjection> {
         // ONE lock order (channel, then graph) — the same order the mem-server
         // door takes, so an in-process deployment cannot deadlock where HTTP
@@ -333,6 +367,27 @@ impl MemorySurface for InProcessSurface {
                 .open_checkpoint(channel_id, v.checkpoint, &head_ids, now)
                 .map_err(anyhow::Error::msg)?;
         }
+        // k10r ADR-0031 §6: the utterance-keyed background — the same recall the
+        // HTTP door answers with `?q=`, through the SAME mem-core function, so
+        // the two surfaces answer the same block. No clock rides this read, so
+        // the recall counts no reads; nothing landed = no block (an empty
+        // heading teaches a model nothing).
+        let background = match utterance.map(str::trim).filter(|q| !q.is_empty()) {
+            Some(utterance) => {
+                let recall = mem_core::view::background(
+                    &mut graph,
+                    mem_core::view::DEFAULT_SCOPE,
+                    utterance,
+                    None,
+                    self.format.render(),
+                    mem_core::graph::Viewer::member(member_id),
+                )?;
+                (recall.shown > 0)
+                    .then(|| recall.text.unwrap_or_default())
+                    .filter(|text| !text.is_empty())
+            }
+            None => None,
+        };
         Ok(SessionProjection {
             head: mem_core::render_head(&projection.head, self.format.render()),
             coverage_ts: projection.view.coverage.ts_ms,
@@ -353,6 +408,7 @@ impl MemorySurface for InProcessSurface {
                     )
                 })
                 .collect(),
+            background,
             compress: verdict.map(|v| Compression {
                 checkpoint: v.checkpoint.ts_ms,
                 checkpoint_turn: v.checkpoint.turn_id,
@@ -442,6 +498,7 @@ impl MemorySurface for HttpSurface {
         &self,
         channel_id: u64,
         member_id: mem_core::Uuid7,
+        utterance: Option<&str>,
     ) -> anyhow::Result<SessionProjection> {
         #[derive(serde::Deserialize)]
         struct KeyDto {
@@ -472,6 +529,13 @@ impl MemorySurface for HttpSurface {
             prompt: String,
         }
         #[derive(serde::Deserialize)]
+        struct BackgroundDto {
+            /// The rendered block under every text format; absent under `struct`,
+            /// which this surface never asks for.
+            #[serde(default)]
+            text: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
         struct SessionDto {
             /// Rendered text under every text format. A `struct` answer would
             /// put an ARRAY here and fail this decode — which is why the
@@ -486,14 +550,23 @@ impl MemorySurface for HttpSurface {
             coverage_ts: u64,
             summary: Option<String>,
             increment: Vec<EntryDto>,
+            /// k10r ADR-0031 §6: the utterance-keyed background block; absent on
+            /// a server that predates it and `null` when nothing landed.
+            #[serde(default)]
+            background: Option<BackgroundDto>,
             #[serde(default)]
             compress: Option<CompressDto>,
         }
         let format = self.format.name();
-        let url = format!(
+        let mut url = format!(
             "{base}/channels/{channel_id}/members/{member_id}/session?format={format}",
             base = self.base,
         );
+        // k10r ADR-0031 §6: the user's utterance rides the read as `?q=`; the
+        // block k10r recalls with it comes back in the answer.
+        if let Some(q) = utterance.map(str::trim).filter(|q| !q.is_empty()) {
+            url.push_str(&format!("&q={}", encode_query_component(q)));
+        }
         let dto: SessionDto = self
             .http
             .get(&url)
@@ -509,6 +582,10 @@ impl MemorySurface for HttpSurface {
             coverage_turn: dto.coverage_turn,
             coverage_ts: dto.coverage_ts,
             summary: dto.summary,
+            background: dto
+                .background
+                .and_then(|b| b.text)
+                .filter(|text| !text.is_empty()),
             compress: dto.compress.map(|c| Compression {
                 checkpoint: c.checkpoint,
                 checkpoint_turn: c.checkpoint_turn,
@@ -617,18 +694,21 @@ mod vocabulary_tests {
         assert_eq!(Kind::Text.code(), mem_core::channel::kind::TEXT);
         assert_eq!(Kind::ToolCall.code(), mem_core::channel::kind::TOOL_CALL);
         assert_eq!(Kind::ToolResult.code(), mem_core::channel::kind::TOOL_RESULT);
+        assert_eq!(Kind::Background.code(), mem_core::channel::kind::BACKGROUND);
     }
 
     /// Every stored code either decodes or is refused — never a silent default.
     /// Counting the decodable codes catches an arm that was never written: the
-    /// domain is four values wide, and a code the enum forgot would come back as
-    /// an error for a row the store legitimately holds.
+    /// domain is the values below, and a code the enum forgot would come back as
+    /// an error for a row the store legitimately holds. `3` is k10r's `FINAL`
+    /// (whose writer is the store itself, never gravity), so the kinds are not
+    /// contiguous; `4` is the utterance-keyed background (k10r ADR-0031 §6).
     #[test]
     fn the_domains_are_exactly_as_wide_as_declared() {
         let roles: Vec<u8> = (0..=255u8).filter(|c| Role::try_from(*c).is_ok()).collect();
         assert_eq!(roles, vec![0, 1, 2, 3], "four roles, contiguous from 0");
         let kinds: Vec<u8> = (0..=255u8).filter(|c| Kind::try_from(*c).is_ok()).collect();
-        assert_eq!(kinds, vec![0, 1, 2], "three kinds, contiguous from 0");
+        assert_eq!(kinds, vec![0, 1, 2, 4], "the kinds this crate writes");
         assert_eq!(Role::try_from(4u8), Err(4));
         assert_eq!(Kind::try_from(9u8), Err(9));
     }

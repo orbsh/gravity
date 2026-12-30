@@ -178,10 +178,14 @@ fixed and hardcoded, in groups, and it carries k10r's existing tool-face names.*
 
 8. **The turn-start projection stays the primary memory read.** The head arrives
    already composed and rendered; these tools answer what the head cannot — a
-   specific lookup, an enumeration the approximate face cannot do. They are not
-   a replacement for the projection and must not become a per-turn poll: a turn
-   that calls `recall_memory` before every step has turned a composed view into
-   N round trips.
+   specific lookup, an enumeration the approximate face cannot do. Since
+   2026-12-30 the same read also carries the utterance-keyed background block
+   (k10r ADR-0031 §6): k10r recalls the user's own words before the model speaks
+   and the turn injects that block before the user's message — so `recall_memory`
+   is for the follow-up the utterance did not contain, not for a lookup the turn
+   already made. They are not a replacement for the projection and must not
+   become a per-turn poll: a turn that calls `recall_memory` before every step
+   has turned a composed view into N round trips.
 9. **The list grows by DOOR, never by enthusiasm.** An entry ships when its
    substrate answers; the names above are fixed now so nothing is renamed later.
    Concretely: `recall_memory` and `commit_memory` went out as soon as they were
