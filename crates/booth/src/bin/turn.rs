@@ -483,7 +483,7 @@ fn awaiting_of(value: &Value, args: &Value) -> Option<Value> {
     }))
 }
 
-/// The uplink a form's answer takes. A control's target is its `sink` and never `event`
+/// The uplink a form's answer takes. A control's target is its `dest` map and never `event`
 /// (acCrete ADR-0023: downlink writes a slot, uplink calls a handler, and the two are
 /// not symmetrical); the venue prefixes it, so this is `ui:run.answer` on the wire.
 const ANSWER_DEST: &str = "run.answer";
@@ -496,8 +496,8 @@ const ANSWER_DEST: &str = "run.answer";
 /// device ordinary traffic instead of a guessing game about which chat message meant what.
 ///
 /// Two things moved in fluxen ADR 0032 and both are load-bearing here: a field is named by
-/// its own `tag` (the bundle packs `{tag: value}`; the field's `sink` is no longer its name),
-/// and the exit belongs to the bundle (`sink`), not to each field.
+/// its own `tag` (the bundle packs `{tag: value}`; the field's `dest` is no longer its name),
+/// and the exit belongs to the bundle (`dest`), not to each field.
 fn request_forms(awaiting: &Value) -> Vec<Value> {
     let run_id = awaiting.get("run_id").and_then(Value::as_u64).unwrap_or(0);
     let empty = Vec::new();
@@ -519,9 +519,9 @@ fn request_forms(awaiting: &Value) -> Vec<Value> {
                 .unwrap_or(&empty_fields)
             {
                 let name = field.get("name").and_then(Value::as_str).unwrap_or("");
-                // The declared kind decides the WIDGET (`source.type`), which is accrete's
+                // The declared kind decides the WIDGET (`attrs.kind`), which is accrete's
                 // vocabulary (`JsType`), smaller than the plan's. `choice` has no form
-                // widget: a `select` draws its rows from a LIST slot (`options`) and the
+                // widget: a `select` draws its rows from a LIST slot (`slot.options`) and the
                 // plan's options live in its declaration, not in a slot — so a choice falls
                 // back to text rather than drawing a select nobody can pick from.
                 let declared = field.get("type").and_then(Value::as_str).unwrap_or("string");
@@ -536,16 +536,15 @@ fn request_forms(awaiting: &Value) -> Vec<Value> {
                     // bundle packs, and it is the only thing that makes the answer readable
                     // (`{branch: "left"}`, not `{<slot>: "left"}`).
                     "tag": name,
-                    "source": { "default": blank, "type": widget },
+                    "attrs": { "kind": widget },
+                    "slot": { "value": { "default": blank } },
                 }));
             }
             children.push(json!({
                 "type": "button",
                 "attrs": { "oneshot": true },
-                // A button's label is its `source`; its `sink` is what makes it the bundle's
-                // confirm key (a button with no sink is not drawn at all).
-                "source": { "default": "Send" },
-                "sink": {},
+                // A button's label is its `slot.value`; the enclosing bundle owns the exit.
+                "slot": { "value": { "default": "Send" } },
             }));
             json!({
                 // THE STREAM, not a region of our own: a form a person must answer is
@@ -563,7 +562,7 @@ fn request_forms(awaiting: &Value) -> Vec<Value> {
                     // visible one; a bundle that declared only `enter` would not DRAW the
                     // button.
                     "attrs": { "selector": "assistant", "submit": ["enter", "button"] },
-                    "sink": { "slot": ANSWER_DEST },
+                    "dest": { "value": { "name": ANSWER_DEST } },
                     "children": children,
                 },
             })
@@ -700,7 +699,7 @@ fn frame_message(id: &str, selector: &str, text: &str) -> Value {
             "attrs": { "selector": selector },
             "children": [{
                 "type": "text",
-                "source": { "default": text },
+                "slot": { "value": { "default": text } },
             }],
         },
     })
@@ -709,14 +708,14 @@ fn frame_message(id: &str, selector: &str, text: &str) -> Value {
 /// One chunk into the bubble `id` — ADDRESSED BY ROW, not by a shared slot: two turns in
 /// flight patch their own bubbles and cannot interleave.
 ///
-/// The pointer is the NODE's wire shape (fluxen ADR 0005): a channel's value IS the channel
-/// since ADR 0031, so the text child's value sits at `/source/default`, not under a `bind`.
+/// The pointer is the NODE's wire shape: the slot/dest maps (ADR 0117) put the text child's
+/// default under `/slot/value/default`, not under a legacy channel field.
 fn frame_chunk(id: &str, chunk: &str) -> Value {
     json!({
         "action": "patch",
         "slot": MESSAGES_SLOT,
         "id": id,
-        "path": "/children/0/source/default",
+        "path": "/children/0/slot/value/default",
         "op": "append",
         "value": chunk,
     })
@@ -2157,7 +2156,7 @@ const LAYOUT_EVENT: &str = "ui:layout";
 /// a screen's forms fill, and the notice area that floats above both. A renderer's connection is the
 /// event this answers (prism says `ui:connect` and forwards whatever an application answers, ADR-0017
 /// §8 — the layout is data on the wire). fluxen draws a button only when it is a bundle's confirm key
-/// (a button with no `sink` is nothing), so the control is a bundle with ONE button and
+/// (a button has no exit of its own), so the control is a bundle with ONE button and
 /// `submit: [button]`: clicking it sends `{}` to `gravity-model`, which the venue turns into
 /// `ui:gravity-model` with this device as the sender.
 /// Whether the venue drew a frame around this page (prism ADR-0019). The field rides every delivery
@@ -2261,12 +2260,12 @@ fn frame_root(forms: Vec<Value>, hosted: bool) -> Vec<Value> {
         json!({ "action": "append", "slot": TABS_SLOT, "data": {
             "id": "home",
             "type": "text",
-            "source": { "default": "对话" },
+            "slot": { "value": { "default": "对话" } },
         }}),
         json!({ "action": "append", "slot": TABS_SLOT, "data": {
             "id": "manage",
             "type": "text",
-            "source": { "default": "管理" },
+            "slot": { "value": { "default": "管理" } },
         }}),
     ]
 }
@@ -2281,30 +2280,31 @@ fn frame_navbar() -> Value {
             {
                 "type": "text",
                 "attrs": {"class": ["nogrow"]},
-                "source": { "default": "this deployment" },
+                "slot": { "value": { "default": "this deployment" } },
             },
             {
                 "type": "select",
                 "attrs": {"horizontal": true},
-                // ONE VALUE, TWO DIRECTIONS (ADR 0031 §2): `source` is the page this bar is
-                // showing, `sink` is the same page written back. Both are LOCAL — the pager
+                // ONE VALUE, TWO DIRECTIONS: `slot.value` is the page this bar is showing,
+                // `dest.value` is the same page written back. Both are LOCAL — the pager
                 // reads the slot this writes, so a click costs no round trip — and the local
                 // write is wrapped as `{dest, id, data}`, which is why the read names a path.
-                "source": { "slot": PAGE_SLOT, "scope": "local", "path": "/data", "default": "home" },
-                "sink": { "slot": PAGE_SLOT, "scope": "local" },
-                "options": { "slot": TABS_SLOT },
+                "slot": {
+                    "value": { "name": PAGE_SLOT, "scope": "local", "path": "/data", "default": "home" },
+                    "options": { "name": TABS_SLOT },
+                },
+                "dest": { "value": { "name": PAGE_SLOT, "scope": "local" } },
             },
             // THE PLATFORM'S ONE CONTROL: it says only "open the region" — prism's auth booth draws
             // whatever goes in it, so the application never holds a login form (ADR-0017 §2).
             {
                 "type": "bundle",
                 "attrs": {"class": ["nogrow"], "submit": ["button"]},
-                "sink": { "slot": "auth.request" },
+                "dest": { "value": { "name": "auth.request" } },
                 "children": [{
                     "type": "button",
                     "attrs": {"oneshot": true},
-                    "source": { "default": "登录" },
-                    "sink": {},
+                    "slot": { "value": { "default": "登录" } },
                 }],
             },
         ],
@@ -2323,7 +2323,7 @@ fn frame_pager() -> Value {
             "window": { "size": 1 },
             "step": { "slot": PAGE_SLOT },
         },
-        "source": { "slot": PAGES_SLOT },
+        "slot": { "value": { "name": PAGES_SLOT } },
     })
 }
 
@@ -2351,7 +2351,7 @@ fn frame_scene() -> Value {
                     "fit_padding_px": 56,
                     "link_shape": "straight",
                 },
-                "source": { "slot": SCENE_SLOT },
+                "slot": { "value": { "name": SCENE_SLOT } },
             },
             frame_menu(),
         ],
@@ -2365,7 +2365,7 @@ fn frame_menu() -> Value {
     json!({
         "type": "tiles",
         "attrs": { "class": ["nogrow", "box", "border", "round", "gap"] },
-        "source": { "slot": MENU_SLOT },
+        "slot": { "value": { "name": MENU_SLOT } },
         // The LAYOUT of a tile (the field `item` used to be): a template, matched on the
         // row's own selector, with the row replacing its children.
         "children": [{
@@ -2373,7 +2373,7 @@ fn frame_menu() -> Value {
             "attrs": {"class": ["nogrow", "horizontal", "center", "gap"]},
             "children": [{
                 "type": "text",
-                "source": { "default": "" },
+                "slot": { "value": { "default": "" } },
             }],
         }],
     })
@@ -2408,21 +2408,20 @@ fn frame_composer() -> Value {
             "class": ["nogrow", "horizontal", "gap", "box", "border", "round"],
             "submit": ["enter", "button"],
         },
-        "sink": { "slot": "turn.submit" },
+        "dest": { "value": { "name": "turn.submit" } },
         "children": [
             {
                 "type": "input",
-                "attrs": {"class": ["main"]},
+                "attrs": {"class": ["main"], "kind": "text"},
                 // THE FIELD'S NAME: the bundle packs `{user_message: …}`. The field has no
-                // `sink` of its own — the bundle is the exit.
+                // `dest` of its own — the bundle is the exit.
                 "tag": "user_message",
-                "source": { "type": "text", "default": "" },
+                "slot": { "value": { "default": "" } },
             },
             {
                 "type": "button",
                 "attrs": {"oneshot": true, "class": ["nogrow"]},
-                "source": { "default": "发送" },
-                "sink": {},
+                "slot": { "value": { "default": "发送" } },
             },
         ],
     })
@@ -2432,7 +2431,7 @@ fn frame_messages() -> Value {
     json!({
         "type": "tiles",
         "attrs": { "class": ["main", "box", "border", "round", "gap"] },
-        "source": { "slot": MESSAGES_SLOT },
+        "slot": { "value": { "name": MESSAGES_SLOT } },
         "children": [
             {
                 "type": "frame",
@@ -2485,12 +2484,12 @@ fn frame_auth() -> Value {
     json!({
         "type": "panel",
         "attrs": {"class": ["auth"], "place": "viewport", "state": "bound"},
-        "source": { "slot": AUTH_SLOT },
+        "slot": { "value": { "name": AUTH_SLOT } },
         "children": [{
             "type": "frame",
             "id": "auth-region",
             "attrs": {"class": ["--auth"]},
-            "source": { "slot": AUTH_SLOT },
+            "slot": { "value": { "name": AUTH_SLOT } },
         }],
     })
 }
@@ -2509,7 +2508,7 @@ fn frame_notice() -> Value {
                 "window": { "size": 1 },
                 "step": { "timer": 6000 },
             },
-            "source": { "slot": NOTICE_SLOT },
+            "slot": { "value": { "name": NOTICE_SLOT } },
         }],
     })
 }
@@ -2531,7 +2530,7 @@ fn say_notice(rows: &mut Vec<Value>, message: &str) -> anyhow::Result<()> {
             "attrs": {"class": ["box", "border", "round", "shadow", "gap"]},
             "children": [{
                 "type": "text",
-                "source": { "default": message },
+                "slot": { "value": { "default": message } },
             }],
         },
     }));
@@ -2641,9 +2640,9 @@ fn frame_form(
     fields: &[(&str, &str, FieldKind, &Value)],
 ) -> Value {
     let mut children = vec![
-        json!({"type": "text", "source": { "default": heading }}),
-        json!({"type": "text", "source": { "default": collection }}),
-        json!({"type": "text", "source": { "default": id }}),
+        json!({"type": "text", "slot": { "value": { "default": heading } }}),
+        json!({"type": "text", "slot": { "value": { "default": collection } }}),
+        json!({"type": "text", "slot": { "value": { "default": id } }}),
     ];
     for (name, hint, kind, row) in fields {
         // PREFILL: what the row holds, else the hint the operator reads as an example. A number
@@ -2660,17 +2659,18 @@ fn frame_form(
             // THE FIELD'S NAME IS ITS TAG: the bundle packs `{name: value}`, which is exactly
             // the row document `write_row` validates.
             "tag": name,
-            "source": {
-                "type": if *kind == FieldKind::Number { "number" } else { "text" },
-                "default": default,
+            "attrs": {
+                "kind": if *kind == FieldKind::Number { "number" } else { "text" },
+            },
+            "slot": {
+                "value": { "default": default },
             },
         }));
     }
     children.push(json!({
         "type": "button",
         "attrs": {"oneshot": true},
-        "source": { "default": "save" },
-        "sink": {},
+        "slot": { "value": { "default": "save" } },
     }));
     json!({
         "type": "bundle",
@@ -2683,9 +2683,9 @@ fn frame_form(
             // and a stray Enter in a row of numbers should not write the deployment.
             "submit": ["button"],
         },
-        // The form's own sink is the uplink: the BARE event name, because a page's uplink
+        // The form's own dest is the uplink: the BARE event name, because a page's uplink
         // carries no marker (prism adds `ui:` on the way in — MODELING's rule).
-        "sink": { "slot": "gravity-model.save" },
+        "dest": { "value": { "name": "gravity-model.save" } },
         "children": children,
     })
 }
@@ -4374,7 +4374,7 @@ mod tests {
     }
 
     /// The form a waiting run sends IS the answer's address: the row lands in the
-    /// conversation, its `id` is the step it answers, and its `sink` names the door. The
+    /// conversation, its `id` is the step it answers, and its `dest` names the door. The
     /// fields are named by their own `tag` — not by the slot they land in, and not by the
     /// bundle's id (fluxen ADR 0032 §2).
     #[test]
@@ -4407,9 +4407,8 @@ mod tests {
             json!(["enter", "button"]),
             "enter sends and the button is the one the bundle declared: {bundle}"
         );
-        // THE EXIT IS THE BUNDLE'S (ADR 0032 §1), and `remote` is the default so it stays off
-        // the wire.
-        assert_eq!(bundle["sink"], json!({ "slot": "run.answer" }), "{bundle}");
+        // THE EXIT IS THE BUNDLE'S (ADR 0032 §1), in the new slot/dest map shape.
+        assert_eq!(bundle["dest"], json!({ "value": { "name": "run.answer" } }), "{bundle}");
         // The widgets follow the DECLARED kind, in accrete's smaller vocabulary. A choice has
         // no form widget (a select reads its rows from a list slot), so it is a text field
         // rather than a select nobody could pick from.
@@ -4430,25 +4429,18 @@ mod tests {
         );
         let widgets: Vec<&str> = children
             .iter()
-            .filter_map(|child| child["source"]["type"].as_str())
+            .filter_map(|child| child["attrs"]["kind"].as_str())
             .collect();
         assert_eq!(widgets, vec!["text", "number", "bool", "text"], "{bundle}");
-        // No field borrows an exit: the pack's shape is `{tag: value}`. (The BUTTON's `sink` is
-        // not an exit for a value — it is what makes it the confirm key.)
+        // No field borrows an exit: the pack's shape is `{tag: value}`.
         assert!(
             children
                 .iter()
-                .filter(|child| child["type"] != "button")
-                .all(|child| child.get("sink").is_none()),
+                .all(|child| child.get("dest").is_none()),
             "an inner field has no exit of its own: {bundle}"
         );
         let button = children.last().unwrap();
-        assert_eq!(
-            button["sink"],
-            json!({}),
-            "a sink is what makes a button the bundle's confirm key"
-        );
-        assert_eq!(button["source"]["default"], "Send", "a label, not a type");
+        assert_eq!(button["slot"]["value"]["default"], "Send", "a label, not a type");
         assert_eq!(button["attrs"]["oneshot"], true);
 
         assert_eq!(parse_address("17/ask").unwrap(), (17, "ask".into()));
@@ -4457,34 +4449,37 @@ mod tests {
 
     /// The composer: one tagged field, an exit on the bundle, and BOTH timings — the wire shape
     /// the chat box depends on. A field that borrowed a slot name as its key, or a button
-    /// without a `sink`, would draw something that cannot send.
+    /// without its enclosing bundle's exit, would draw something that cannot send.
     #[test]
     fn the_composer_packs_one_tagged_field() {
         let composer = frame_composer();
         assert_eq!(composer["type"], "bundle");
-        assert_eq!(composer["sink"], json!({ "slot": "turn.submit" }));
+        assert_eq!(
+            composer["dest"],
+            json!({ "value": { "name": "turn.submit" } })
+        );
         assert_eq!(composer["attrs"]["submit"], json!(["enter", "button"]));
         let field = &composer["children"][0];
         assert_eq!(field["tag"], "user_message", "the field names itself");
-        assert_eq!(field["source"]["default"], "");
+        assert_eq!(field["slot"]["value"]["default"], "");
+        assert_eq!(field["attrs"]["kind"], "text");
         assert!(
-            field.get("sink").is_none(),
+            field.get("dest").is_none(),
             "the field keeps no exit — the bundle is the exit"
         );
         let button = &composer["children"][1];
-        assert_eq!(button["sink"], json!({}), "a button with no sink is not drawn");
-        assert_eq!(button["source"]["default"], "发送");
+        assert!(button.get("dest").is_none(), "a button has no exit of its own");
+        assert_eq!(button["slot"]["value"]["default"], "发送");
     }
 
-    /// The chunk pointer names the text child's value where it now lives — `/source/default`,
-    /// with no `bind` map around it (ADR 0031 §2). A pointer one key off is a stream that
-    /// silently appends nowhere.
+    /// The chunk pointer names the text child's value where it now lives — `/slot/value/default`.
+    /// A pointer one key off is a stream that silently appends nowhere.
     #[test]
-    fn a_chunk_is_patched_into_the_text_childs_source() {
+    fn a_chunk_is_patched_into_the_text_childs_slot_value() {
         let bubble = frame_message("9_1", "assistant", "");
-        assert_eq!(bubble["data"]["children"][0]["source"]["default"], "");
+        assert_eq!(bubble["data"]["children"][0]["slot"]["value"]["default"], "");
         let chunk = frame_chunk("9_1", "hi");
-        assert_eq!(chunk["path"], "/children/0/source/default");
+        assert_eq!(chunk["path"], "/children/0/slot/value/default");
         assert_eq!(chunk["slot"], MESSAGES_SLOT);
         assert_eq!(chunk["id"], "9_1", "addressed by row, never by a shared slot");
     }
@@ -4495,13 +4490,12 @@ mod tests {
     /// wherever either hides. A key that a decoder DROPS (no `deny_unknown_fields`) is the
     /// failure mode this catches: the frame parses and draws nothing.
     ///
-    /// A `type` is a NODE's only when the object is one: a channel carries `type` too
-    /// (`source.type` is the widget's `JsType`), and reading that as a node name would make
-    /// this check lie.
+    /// A `type` is a NODE's only when the object is one: the channel maps carry no widget type
+    /// any more, and reading a field's `kind` as a node name would make this check lie.
     fn walk(node: &Value, kinds: &mut Vec<String>) {
         match node {
             Value::Object(map) => {
-                let is_node = ["attrs", "children", "source", "sink", "tag", "style"]
+                let is_node = ["attrs", "children", "slot", "dest", "tag", "style"]
                     .iter()
                     .any(|key| map.contains_key(*key));
                 if is_node {
@@ -4556,7 +4550,7 @@ mod tests {
         })));
         frames.push(json!({ "action": "append", "slot": NOTICE_SLOT, "data": {
             "id": "notice-1", "type": "frame", "attrs": {"class": ["box"]},
-            "children": [{ "type": "text", "source": { "default": "saved" } }],
+            "children": [{ "type": "text", "slot": { "value": { "default": "saved" } } }],
         }}));
 
         // The hosts and the settings bundle are in the list too, so the sample covers what a
@@ -4636,7 +4630,7 @@ mod tests {
             "turn": "7",
             "device": "d-1",
             "data": [{ "action": "patch", "slot": "messages", "id": "7_1",
-                       "path": "/children/0/source/default", "op": "append", "value": "!" }],
+                       "path": "/children/0/slot/value/default", "op": "append", "value": "!" }],
         });
 
         // JSON: untouched. This is today's wire, byte for byte.

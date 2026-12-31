@@ -82,3 +82,7 @@ Design lives in the wiki (`stateless-agent-architecture.md`, `krystallizer.md`) 
 
 - A FaaS driver — after the booth path is stable; another driver of the same function, not new code
 - Multi-model routing — after the single-model path is proven; LLM identity stays gravity's, k10r never learns it
+
+## Booth frames on slot/dest maps — 2026-12-31
+
+- [x] `crates/booth/src/bin/turn.rs` and `crates/booth/src/wire.rs` migrate every hand-built node from flat `source` / `sink` fields to `slot` / `dest` maps: bindings use `name`, input widget kinds ride `attrs.kind`, buttons carry no exit of their own, and chunk patches target `/children/0/slot/value/default`. `turn_booth` assertions and shell/form tests follow; `gravity-booth` bin/lib/turn_booth tests pass.

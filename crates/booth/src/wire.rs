@@ -159,7 +159,7 @@ mod tests {
                     "id": "7_1",
                     "type": "frame",
                     "attrs": { "selector": "assistant" },
-                    "children": [{ "type": "text", "source": { "default": "there" } }],
+                    "children": [{ "type": "text", "slot": { "value": { "default": "there" } } }],
                 },
             }],
         })

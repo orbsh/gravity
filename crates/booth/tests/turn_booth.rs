@@ -1636,9 +1636,9 @@ async fn the_venue_route_draws_a_turn_nobody_pulls() {
         "appearance is the layout's item template, chosen by selector — no class list here"
     );
     assert_eq!(
-        open[0]["data"]["children"][0]["source"]["default"],
+        open[0]["data"]["children"][0]["slot"]["value"]["default"],
         "hi",
-        "a text node's value IS its channel (`/source/default`); the per-node `bind` map is gone"
+        "a text node's value IS `slot.value.default`; the legacy channel fields and `bind` map are gone"
     );
     // The reply's bubble is created WITH the first chunk (an empty one would linger if the
     // turn failed), then patched BY ROW — so two turns in flight cannot interleave.
@@ -1704,7 +1704,7 @@ async fn the_shell_declares_the_conversation() {
     // list slot now, and this test cares that it exists and is wired to the slot the turn
     // writes, not where in the column it sits.
     fn find(node: &Value) -> Option<&Value> {
-        if node["type"] == "tiles" && node["source"]["slot"] == "messages" {
+        if node["type"] == "tiles" && node["slot"]["value"]["name"] == "messages" {
             return Some(node);
         }
         if let Some(list) = node["children"].as_array() {
@@ -1770,7 +1770,7 @@ async fn the_shell_declares_the_conversation() {
         "which page is on stage is a slot the bar writes and `step` reads: {pager:?}"
     );
     assert_eq!(
-        pager["source"]["slot"], "pages",
+        pager["slot"]["value"]["name"], "pages",
         "both pages stay in the slot, staged or not: a turn streams into `messages` while a form is filled"
     );
 
@@ -1783,7 +1783,7 @@ async fn the_shell_declares_the_conversation() {
         auth["attrs"]["state"], "bound",
         "non-empty means on screen — no trigger of its own"
     );
-    assert_eq!(auth["source"]["slot"], "auth");
+    assert_eq!(auth["slot"]["value"]["name"], "auth");
 
     let page = |id: &str| -> Value {
         all.iter()
@@ -1803,12 +1803,12 @@ async fn the_shell_declares_the_conversation() {
     let left: Vec<Value> = areas[0]["children"].as_array().unwrap().clone();
     assert_eq!(left[0]["type"], "forcegraph", "the scene is the field: {:?}", left[0]);
     assert_eq!(
-        left[0]["source"]["slot"], "scene",
+        left[0]["slot"]["value"]["name"], "scene",
         "and what it draws is data the deployment pushes, not a picture baked into the layout"
     );
     assert_eq!(left[1]["type"], "tiles", "under it a menu, in tiles: {:?}", left[1]);
     assert_eq!(
-        left[1]["source"]["slot"], "menu",
+        left[1]["slot"]["value"]["name"], "menu",
         "where a channel list would sit in a conventional application"
     );
     assert_eq!(
@@ -1817,7 +1817,7 @@ async fn the_shell_declares_the_conversation() {
         areas[1]
     );
     assert_eq!(
-        areas[1]["children"][0]["source"]["slot"], "messages",
+        areas[1]["children"][0]["slot"]["value"]["name"], "messages",
         "the right area is the conversation: {:?}",
         areas[1]
     );
@@ -2150,7 +2150,7 @@ async fn a_fresh_deployment_is_configured_through_its_own_door() {
         said[0]["data"]["id"].as_str().is_some(),
         "a row without an id is a row the renderer refuses: {said:?}"
     );
-    let line = said[0]["data"]["children"][0]["source"]["default"]
+    let line = said[0]["data"]["children"][0]["slot"]["value"]["default"]
         .as_str()
         .unwrap_or_default();
     assert!(
@@ -2187,11 +2187,12 @@ fn screen_frames(seen: &Seen) -> Vec<Value> {
 /// The `tiles` bound to a source slot, wherever a tree hides it — the notice area is a sibling
 /// of the forms, and a screen is a tree, so the test asks for the container by what it reads
 /// rather than by path. (`tiles` is what the retired `rack` became; a node reads a slot through
-/// its `source` now, not through a `bind` map.)
+/// its `slot.value` now, not through a `bind` map.)
 fn tiles_reading(node: &Value, source: &str) -> Option<Value> {
     let reads = node
-        .get("source")
-        .and_then(|v| v.get("slot"))
+        .get("slot")
+        .and_then(|v| v.get("value"))
+        .and_then(|v| v.get("name"))
         .and_then(Value::as_str)
         == Some(source);
     if node.get("type").and_then(Value::as_str) == Some("tiles") && reads {
@@ -2220,7 +2221,7 @@ fn bundles_in(node: &Value) -> Vec<Value> {
 }
 
 /// A bundle field's prefilled value: the field is an `input` named by its own `tag`, and what it
-/// offers is its `source.default` (the per-field `{data, payload}` wrapper is gone).
+/// offers is its `slot.value.default` (the per-field `{data, payload}` wrapper is gone).
 fn field_default(form: &Value, field: &str) -> Value {
     form["children"]
         .as_array()
@@ -2229,7 +2230,7 @@ fn field_default(form: &Value, field: &str) -> Value {
                 child["tag"].as_str() == Some(field)
             })
         })
-        .map(|child| child["source"]["default"].clone())
+        .map(|child| child["slot"]["value"]["default"].clone())
         .unwrap_or(Value::Null)
 }
 
@@ -2280,11 +2281,11 @@ async fn the_screen_draws_the_forms_that_write_the_rows() {
     assert_eq!(pages.len(), 2, "home and management: {pages:?}");
     assert!(pages.iter().all(|p| p["data"]["id"].is_string()));
     // TWO save forms, and not the header's: the control that ASKS for the screen is a bundle too,
-    // whose uplink is the request (`gravity-model`). The save bundles are the ones whose `sink`
-    // is the save event. They live on the management PAGE now, so the search covers every
+    // whose uplink is the request (`gravity-model`). The save bundles are the ones whose `dest`
+    // names the save event. They live on the management PAGE now, so the search covers every
     // frame's tree.
     let forms: Vec<Value> = frames.iter().flat_map(|f| bundles_in(&f["data"]))
-        .filter(|f| f["sink"]["slot"] == "gravity-model.save")
+        .filter(|f| f["dest"]["value"]["name"] == "gravity-model.save")
         .collect();
     assert_eq!(forms.len(), 2, "one bundle per table: {forms:?}");
     let notice = tiles_reading(&frames[0]["data"], "notice")
@@ -2380,7 +2381,7 @@ async fn the_screen_draws_the_forms_that_write_the_rows() {
         "one tree per answer — the rest are the pages and the bar's items: {frames:?}"
     );
     let redrawn: Vec<Value> = frames.iter().flat_map(|f| bundles_in(&f["data"]))
-        .filter(|f| f["sink"]["slot"] == "gravity-model.save")
+        .filter(|f| f["dest"]["value"]["name"] == "gravity-model.save")
         .collect();
     assert_eq!(redrawn.len(), 2, "the second ask did not stack a second pair: {redrawn:?}");
     let (models, settings) = (&redrawn[0], &redrawn[1]);
